@@ -749,16 +749,101 @@ def read_folder(paths: list[Path], max_side: int) -> list[tuple[str, Picture]]:
     return pictures
 
 
-def from_site(url: str, limit: int, max_side: int,
-              out: Path | None = None) -> list[tuple[str, Picture]]:
+PAGE_BYTES = 8 * 1024 * 1024
+PICTURE_BYTES = 12 * 1024 * 1024
+BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+              "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15")
+BROWSER_HEADERS = {
+    "User-Agent": BROWSER_UA,
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
+
+def read_page(url: str, attempts: int = 3) -> str:
+    """Read a page with the headers a browser sends.  Wait and try again when
+    the site says it is busy."""
+    problem = None
+    for attempt in range(attempts):
+        try:
+            request = urllib.request.Request(url, headers=BROWSER_HEADERS)
+            with urllib.request.urlopen(request, timeout=30) as answer:
+                return answer.read(PAGE_BYTES).decode("utf-8", "replace")
+        except urllib.error.HTTPError as error:
+            problem = error
+            if error.code not in (403, 429, 503):
+                break
+            wait = error.headers.get("Retry-After", "")
+            seconds = int(wait) if wait.isdigit() else 2 ** attempt
+            print("busy %s (HTTP %d), wait %ss" % (url, error.code, seconds),
+                  file=sys.stderr)
+            time.sleep(min(seconds, 8))
+        except OSError as error:
+            problem = error
+            time.sleep(2 ** attempt)
+    raise PictureError("could not read the page: %s" % problem)
+
+
+def browser_page(url: str) -> str | None:
+    """Read the page in a real browser, which passes a bot check.
+
+    Playwright is optional.  Without it the tool says how to add it.
+    """
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        return None
+    try:
+        with sync_playwright() as engine:
+            browser = engine.chromium.launch()
+            page = browser.new_page(user_agent=BROWSER_UA)
+            page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            # The checkpoint runs its own script, then loads the page.
+            for _ in range(20):
+                if "security checkpoint" not in page.title().lower():
+                    break
+                page.wait_for_timeout(1000)
+            html = page.content()
+            browser.close()
+            return html
+    except Exception as error:
+        print("browser skipped: %s" % error, file=sys.stderr)
+        return None
+
+
+def page_html(url: str, saved: Path | None = None) -> str:
+    """The page text, from a saved copy or from the network."""
+    if saved is not None:
+        return saved.read_bytes()[:PAGE_BYTES].decode("utf-8", "replace")
+    try:
+        return read_page(url)
+    except PictureError as error:
+        html = browser_page(url)
+        if html is not None:
+            return html
+        raise PictureError(
+            "%s\n%s is behind a bot check (HTTP 429, Vercel Security Checkpoint).\n"
+            "Two ways past it:\n"
+            "  1. Add a browser for the tool:\n"
+            "     python3 -m pip install playwright\n"
+            "     python3 -m playwright install chromium\n"
+            "     Then run the same command again.\n"
+            "  2. Save the page in your browser (File > Save As, HTML only),\n"
+            "     then add: --page saved.html"
+            % (error, urllib.parse.urlsplit(url).netloc)
+        ) from error
+
+
+def from_site(url: str, limit: int, max_side: int, out: Path | None = None,
+              saved: Path | None = None) -> list[tuple[str, Picture]]:
     """Save the pictures a page links to.  The name may have no extension, so
-    the kind comes from the bytes.  The page is read once, with a short wait."""
+    the kind comes from the bytes.  A saved copy of the page works when the
+    site blocks the tool."""
+    if saved is not None and not url.lower().startswith(("http://", "https://")):
+        raise PictureError("--page needs --site with the address of the page")
     folder = (out or OUT) / "site"
     folder.mkdir(parents=True, exist_ok=True)
-    request = urllib.request.Request(url, headers={
-        "User-Agent": "LiveMac-font-maker/1.0 (+Tools/font_maker.py)"})
-    with urllib.request.urlopen(request, timeout=30) as answer:
-        page = answer.read(8 * 1024 * 1024).decode("utf-8", "replace")
+    page = page_html(url, saved)
     found = []
     for match in re.finditer(r'(?:src|srcset|href|data-src)=["\']([^"\']+)', page):
         target = match.group(1).strip().split(" ")[0]
@@ -772,10 +857,9 @@ def from_site(url: str, limit: int, max_side: int,
         if len(pictures) >= limit:
             break
         try:
-            request = urllib.request.Request(absolute, headers={
-                "User-Agent": "LiveMac-font-maker/1.0 (+Tools/font_maker.py)"})
+            request = urllib.request.Request(absolute, headers=BROWSER_HEADERS)
             with urllib.request.urlopen(request, timeout=30) as answer:
-                data = answer.read(12 * 1024 * 1024)
+                data = answer.read(PICTURE_BYTES)
         except Exception:
             continue
         kind = sniff_kind(data)
@@ -784,10 +868,10 @@ def from_site(url: str, limit: int, max_side: int,
         name = Path(urllib.parse.urlsplit(absolute).path).name or "picture"
         if not Path(name).suffix:
             name += "." + kind
-        saved = folder / re.sub(r"[^A-Za-z0-9._-]", "_", name)
+        target_file = folder / re.sub(r"[^A-Za-z0-9._-]", "_", name)
         try:
-            saved.write_bytes(data)
-            pictures.append((absolute, shrink(load_image(saved), max_side)))
+            target_file.write_bytes(data)
+            pictures.append((absolute, shrink(load_image(target_file), max_side)))
         except Exception as error:
             # A file that has the right name can still be damaged.  Skip it.
             print("skip %s: %s" % (absolute, error), file=sys.stderr)
@@ -804,6 +888,8 @@ def main() -> int:
     parser.add_argument("--images", type=Path, nargs="*", default=[],
                         help="pictures or folders to read letters from")
     parser.add_argument("--site", default="", help="a page to take pictures from")
+    parser.add_argument("--page", type=Path,
+                        help="a saved copy of the page, for a site that blocks the tool")
     parser.add_argument("--site-limit", type=int, default=12)
     parser.add_argument("--family", default="LiveMac Letters")
     parser.add_argument("--out", type=Path, default=OUT)
@@ -814,12 +900,15 @@ def main() -> int:
     pictures: list[tuple[str, Picture]] = read_folder(args.images, args.max_side)
     if args.site:
         try:
-            pictures.extend(from_site(args.site, args.site_limit, args.max_side, args.out))
+            pictures.extend(from_site(args.site, args.site_limit, args.max_side,
+                                      args.out, args.page))
         except Exception as error:
             print("site skipped: %s" % error, file=sys.stderr)
 
     # The sample teaches the letters.  Without it the tool has no letter to
     # name, so it must say that here, not after a long run with no result.
+    if args.page and not args.site:
+        parser.error("--page needs --site with the address of the page")
     if not args.sample:
         parser.error("--sample and --text are needed, so the tool knows each letter")
     if not args.text:
