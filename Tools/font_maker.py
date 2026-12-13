@@ -508,7 +508,13 @@ def build_font(letters: dict[str, Part], family: str, scale: float,
     upem = 1000
     cap = 700
     side = 60
-    glyphs: list[list[list[tuple[int, int]]]] = [[]]
+    # .notdef is a hollow box, so a letter the font does not have shows a box
+    # and not a blank space.
+    # The outline turns one way and the inside turns the other way, so the
+    # middle stays open.
+    notdef = [[(60, -20), (440, -20), (440, 700), (60, 700)]]
+    notdef.append([(120, 40), (120, 640), (380, 640), (380, 40)])
+    glyphs: list[list[list[tuple[int, int]]]] = [notdef]
     advances: list[int] = [round(upem * 0.5)]
     mapping: dict[int, int] = {}
     order = [char for char in " " + "".join(sorted(letters)) if char == " " or char in letters]
@@ -715,7 +721,7 @@ def main() -> int:
         sample = shrink(load_image(args.sample), args.max_side)
         known, tallest = learn(sample, args.text)
         scale = 700.0 / max(tallest, 1)
-        base = max(part.y1 for part in known.values())
+        base = max(part.y1 for part in known.values()) + 1
         for part in known.values():
             part.baseline = base
         print("sample  %s: %d letters learned" % (args.sample.name, len(known)))
@@ -734,7 +740,7 @@ def main() -> int:
             for line in lines:
                 # Each line sets its own baseline, so the letters of one line
                 # sit on the same line in the new font.
-                base = max(part.y1 for part in line)
+                base = max(part.y1 for part in line) + 1   # the edge, not the pixel
                 for part in line:
                     part.baseline = base
                 for part in line:
