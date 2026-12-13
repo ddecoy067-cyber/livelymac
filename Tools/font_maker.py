@@ -5,8 +5,10 @@ The tool has four jobs:
 
   1. It loads a picture.  A PNG needs no library.  A JPEG or WebP uses Pillow
      if it is installed, or `sips` on macOS, which both Macs have.
-  2. It finds the text: dark shapes that share a height and a baseline.  A
-     picture without such a line has no text, and the tool says so.
+  2. It finds the text: shapes that share a height and a baseline.  The
+     letters may be darker than the background, as on paper, or brighter, as
+     white letters on a blue sky.  A picture without such a line has no text,
+     and the tool says so.
   3. It learns the letters from a sample picture whose text you type.  You
      give the letters once, and the tool knows their shape.
   4. It looks for those letters in the other pictures and traces the shapes
@@ -275,6 +277,88 @@ def ink_mask(picture: Picture) -> bytearray:
     return dark
 
 
+def split_levels(gray: bytes) -> list[int]:
+    """Brightness levels to try, from the Otsu split outwards.
+
+    One Otsu split is enough for dark letters on paper.  White letters on a
+    blue sky need a second split inside the bright side, because the first one
+    puts the letters with the sky.  The steps above that second split matter
+    too: a soft edge joins two letters at a low level, and the higher level
+    lets them part.  The near side first, because that is where the letters are.
+    """
+    low = otsu(gray)
+    levels = [low]
+    for inside in (True, False):
+        side = bytes(value for value in gray if (value > low) == inside)
+        if not 32 <= len(side) < len(gray):
+            continue
+        base = otsu(side)
+        edge = max(side) if inside else min(side)
+        levels.append(base)
+        for step in (0.25, 0.5, 0.75):
+            levels.append(round(base + (edge - base) * step))
+    ordered: list[int] = []
+    for level in levels:
+        level = max(1, min(254, level))
+        if level not in ordered:
+            ordered.append(level)
+    return ordered
+
+
+def guess_masks(picture: Picture):
+    """Every good way to split the picture into letters and background.
+
+    Each level is tried both ways, and a side that covers most of the picture
+    is dropped: a line of letters is never that large.
+    """
+    gray = picture.gray
+    for level in split_levels(gray):
+        for bright in (False, True):
+            mask = bytearray(1 if (value > level) == bright else 0 for value in gray)
+            share = sum(mask) / len(mask)
+            if 0.0005 < share < 0.5:
+                yield mask
+
+
+def find_text(picture: Picture, want: int = 0) -> tuple[list[Part], list[list[Part]]]:
+    """Find the shapes and the lines of text in a picture.
+
+    Text may be darker or brighter than the background, so the tool tries each
+    split and keeps the one that reads the most letters.  When `want` is set,
+    a line with that many letters wins at once: the sample tells the tool how
+    many letters to expect.
+    """
+    best_parts: list[Part] = []
+    best_lines: list[list[Part]] = []
+    best_key = None
+    tried = 0
+    for mask in guess_masks(picture):
+        tried += 1
+        if tried > 12:
+            break
+        parts = components(mask, picture.width, picture.height)
+        if len(parts) < 3:
+            continue
+        lines = text_lines(parts, picture)
+        lines = [line for line in lines if 3 <= len(line) <= 30]
+        count = sum(len(line) for line in lines)
+        if not count:
+            continue
+        if want:
+            for line in lines:
+                if len(line) == want:
+                    return parts, [line]
+        if want:
+            key = (-abs(count - want), -len(parts))
+        else:
+            key = (-count, -len(parts))       # a few letters, not a whole hillside
+        if best_key is None or key > best_key:
+            best_key, best_parts, best_lines = key, parts, lines
+    if not best_lines:
+        return components(ink_mask(picture), picture.width, picture.height), []
+    return best_parts, best_lines
+
+
 def components(mask: bytearray, width: int, height: int,
                min_area: int = MIN_AREA, min_height: int = MIN_HEIGHT) -> list[Part]:
     seen = bytearray(width * height)
@@ -427,13 +511,12 @@ def distance(one: Part, two: Part) -> float:
 
 def learn(picture: Picture, text: str) -> tuple[dict[str, Part], float]:
     """Pair each shape in the sample with a letter you typed."""
-    parts = components(ink_mask(picture), picture.width, picture.height)
-    lines = text_lines(parts, picture)
-    readers = lines or [sorted(parts, key=lambda part: (part.y0, part.x0))]
-    ordered = [part for line in readers for part in line]
     letters = [char for char in text if not char.isspace()]
     if not letters:
         raise PictureError("--text is empty")
+    parts, lines = find_text(picture, len(letters))
+    readers = lines or [sorted(parts, key=lambda part: (part.y0, part.x0))]
+    ordered = [part for line in readers for part in line]
     if len(ordered) != len(letters):
         raise PictureError(
             "the sample has %d shapes but the text has %d letters.  Use a clean "
@@ -725,17 +808,18 @@ def main() -> int:
         for part in known.values():
             part.baseline = base
         print("sample  %s: %d letters learned" % (args.sample.name, len(known)))
+        sample_count = len([char for char in args.text if not char.isspace()])
     elif not pictures:
         parser.error("give --sample, or --images, or --site")
+    else:
+        sample_count = 0
 
     report = []
     per_letter: dict[str, Part] = {}
     sources: dict[str, str] = {}
     if known:
         for name, picture in pictures:
-            mask = ink_mask(picture)
-            parts = components(mask, picture.width, picture.height)
-            lines = text_lines(parts, picture)
+            _parts, lines = find_text(picture, sample_count or len(known))
             rows = []
             for line in lines:
                 # Each line sets its own baseline, so the letters of one line

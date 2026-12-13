@@ -8,3 +8,6 @@ Tools/out/
 Tools/.cache/
 review/
 __pycache__/
+
+# downloaded test pictures (not shipped)
+samples/
