@@ -262,8 +262,8 @@ macOS 13 or later. It does not show a traceback.
 
 ## Command line tools
 
-`Tools/` holds four Python tools. They use the standard library only; WOFF2
-needs `brotli`.
+`Tools/` holds five Python tools. They use the standard library only; WOFF2
+needs `brotli`, and a JPEG or WebP picture needs `pillow` (PNG needs nothing).
 
 ```sh
 python3 Tools/scrape_site.py     # copy wallpaperengine.io/en, strip every font
@@ -272,10 +272,35 @@ python3 Tools/fontid.py --build-db
 python3 Tools/font_style.py      # look the style up, then draw a new font
 python3 Tools/font_style.py --no-lookup
 python3 Tools/font_replica.py    # the older Arimo-based replica
+python3 Tools/font_maker.py --sample Letters.png --text ABC --images Wallpapers/
 ```
 
 `font_style.py` writes `Tools/out/original/LiveMacOriginal-Regular.ttf`: new
 outlines, the measured advance widths, 96 characters.
+
+### Letters from pictures
+
+`font_maker.py` learns a few letters from one picture, finds the same letters in
+other pictures and traces a new font from their pixels. Add `--install` to copy
+the result to `~/Library/Fonts`.
+
+```sh
+python3 Tools/font_maker.py --sample Letters.png --text ABCDEFGHIJKLMNOPQRSTUVWXYZ \
+    --images Wallpapers/ --family "Site Letters" --install
+```
+
+The sample must be a clean line of letters, and `--text` must list them in the
+same order. The tool says which picture has text and which has none, and it
+refuses a letter it does not know. The font is new: every outline comes from a
+picture, and the name table lists the pictures.
+
+Pictures that have no extension in their name are fine: the kind comes from the
+first bytes of the file. The site `www.wallpaperengine.space` sits behind a
+Vercel security check and answers 429 to some addresses, so the safe way is to
+save the pictures first and use `--images`.
+
+> A font built this way copies the shapes of the pictures. Use it only on
+> pictures you have the right to use.
 
 ## Layout
 
