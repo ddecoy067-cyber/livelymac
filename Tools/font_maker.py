@@ -54,6 +54,9 @@ ACCEPT = 0.40
 SITE = "https://www.wallpaperengine.space"
 
 
+MAX_PIXELS = 120_000_000      # a bigger picture costs more memory than it helps
+
+
 class PictureError(Exception):
     """The file is not a picture this tool can read."""
 
@@ -137,6 +140,8 @@ def load_png(data: bytes) -> Picture:
     while at + 8 <= len(data):
         length = struct.unpack(">I", data[at:at + 4])[0]
         kind = data[at + 4:at + 8]
+        if length > len(data) - at - 8:
+            raise PictureError("the PNG file is cut short")
         chunk = data[at + 8:at + 8 + length]
         at += 12 + length
         if kind == b"IHDR":
@@ -153,9 +158,21 @@ def load_png(data: bytes) -> Picture:
         raise PictureError("an interlaced PNG is not supported")
     if depth not in (8, 16) or colour not in (0, 2, 3, 4, 6):
         raise PictureError("this PNG type is not supported")
+    if width * height > MAX_PIXELS:
+        raise PictureError("the PNG picture is too large")
     channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[colour]
     bpp = channels * (2 if depth == 16 else 1)
-    lines = _unfilter(zlib.decompress(bytes(body)), width, height, bpp)
+    # Read no more than the size in the header.  A small file can hold data
+    # that unpacks to gigabytes, and that must not fill the memory.
+    expected = height * (1 + width * bpp)
+    try:
+        stream = zlib.decompressobj()
+        raw = stream.decompress(bytes(body), expected + 1)
+    except zlib.error as error:
+        raise PictureError("the PNG data is damaged") from error
+    if len(raw) > expected or stream.unconsumed_tail:
+        raise PictureError("the PNG data is larger than its size says")
+    lines = _unfilter(raw, width, height, bpp)
     gray = bytearray(width * height)
     step = bpp
     for i in range(width * height):
@@ -724,15 +741,19 @@ def read_folder(paths: list[Path], max_side: int) -> list[tuple[str, Picture]]:
     for path in files:
         try:
             pictures.append((path.name, shrink(load_image(path), max_side)))
-        except PictureError as error:
+        except Exception as error:
+            # One damaged picture must not stop the others.  A cut PNG raises
+            # zlib.error, a cut JPEG raises OSError, and Pillow raises its own
+            # errors for bytes that are not a picture.
             print("skip %s: %s" % (path.name, error), file=sys.stderr)
     return pictures
 
 
-def from_site(url: str, limit: int, max_side: int) -> list[tuple[str, Picture]]:
+def from_site(url: str, limit: int, max_side: int,
+              out: Path | None = None) -> list[tuple[str, Picture]]:
     """Save the pictures a page links to.  The name may have no extension, so
     the kind comes from the bytes.  The page is read once, with a short wait."""
-    folder = OUT / "site"
+    folder = (out or OUT) / "site"
     folder.mkdir(parents=True, exist_ok=True)
     request = urllib.request.Request(url, headers={
         "User-Agent": "LiveMac-font-maker/1.0 (+Tools/font_maker.py)"})
@@ -764,10 +785,11 @@ def from_site(url: str, limit: int, max_side: int) -> list[tuple[str, Picture]]:
         if not Path(name).suffix:
             name += "." + kind
         saved = folder / re.sub(r"[^A-Za-z0-9._-]", "_", name)
-        saved.write_bytes(data)
         try:
+            saved.write_bytes(data)
             pictures.append((absolute, shrink(load_image(saved), max_side)))
-        except PictureError as error:
+        except Exception as error:
+            # A file that has the right name can still be damaged.  Skip it.
             print("skip %s: %s" % (absolute, error), file=sys.stderr)
         time.sleep(0.5)
     return pictures
@@ -792,27 +814,31 @@ def main() -> int:
     pictures: list[tuple[str, Picture]] = read_folder(args.images, args.max_side)
     if args.site:
         try:
-            pictures.extend(from_site(args.site, args.site_limit, args.max_side))
+            pictures.extend(from_site(args.site, args.site_limit, args.max_side, args.out))
         except Exception as error:
             print("site skipped: %s" % error, file=sys.stderr)
 
-    known: dict[str, Part] = {}
-    scale = 1.0
-    if args.sample:
-        if not args.text:
-            parser.error("--text is needed with --sample")
+    # The sample teaches the letters.  Without it the tool has no letter to
+    # name, so it must say that here, not after a long run with no result.
+    if not args.sample:
+        parser.error("--sample and --text are needed, so the tool knows each letter")
+    if not args.text:
+        parser.error("--text is needed with --sample")
+    if not pictures:
+        parser.error("add --images or --site: the pictures to read letters from")
+
+    try:
         sample = shrink(load_image(args.sample), args.max_side)
-        known, tallest = learn(sample, args.text)
-        scale = 700.0 / max(tallest, 1)
-        base = max(part.y1 for part in known.values()) + 1
-        for part in known.values():
-            part.baseline = base
-        print("sample  %s: %d letters learned" % (args.sample.name, len(known)))
-        sample_count = len([char for char in args.text if not char.isspace()])
-    elif not pictures:
-        parser.error("give --sample, or --images, or --site")
-    else:
-        sample_count = 0
+    except Exception as error:
+        parser.error("the sample picture cannot be read: %s" % error)
+
+    known, tallest = learn(sample, args.text)
+    scale = 700.0 / max(tallest, 1)
+    base = max(part.y1 for part in known.values()) + 1
+    for part in known.values():
+        part.baseline = base
+    print("sample  %s: %d letters learned" % (args.sample.name, len(known)))
+    sample_count = len([char for char in args.text if not char.isspace()])
 
     report = []
     per_letter: dict[str, Part] = {}

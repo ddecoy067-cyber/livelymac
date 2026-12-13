@@ -43,6 +43,31 @@ static CGColorRef LivelyColor(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
     return CGColorCreateGenericRGB(r, g, b, a);
 }
 
+// The same rule as public_host() in App/lively/models.py: a wallpaper must not
+// load a local or private address, on the lock screen as well.
+static BOOL LivelyPublicHost(NSString *host) {
+    if (![host isKindOfClass:[NSString class]]) return NO;
+    NSString *name = [[host lowercaseString] stringByTrimmingCharactersInSet:
+                      [NSCharacterSet characterSetWithCharactersInString:@"."]];
+    if (name.length == 0) return NO;
+    if ([name isEqualToString:@"localhost"] || [name hasSuffix:@".localhost"]
+        || [name hasSuffix:@".local"] || [name hasSuffix:@".internal"]
+        || [name hasSuffix:@".home.arpa"]) {
+        return NO;
+    }
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
+        @"abcdefghijklmnopqrstuvwxyz0123456789.-_:"];
+    if ([name rangeOfCharacterFromSet:[allowed invertedSet]].location != NSNotFound) return NO;
+    BOOL ipv4 = YES;
+    for (NSUInteger i = 0; i < name.length; i++) {
+        unichar c = [name characterAtIndex:i];
+        if (!((c >= '0' && c <= '9') || c == '.')) { ipv4 = NO; break; }
+    }
+    // An address literal is not a name.  A host name never holds a colon.
+    if (ipv4 || [name containsString:@":"]) return NO;
+    return YES;
+}
+
 #pragma mark - Presets
 
 static CAGradientLayer *LivelyGradient(NSArray *colors, NSArray *locations,
@@ -118,12 +143,12 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
         [root addSublayer:base];
 
         NSArray *specs = aurora
-            ? @[@[(__bridge id)LivelyColor(0.16, 0.95, 0.66, 0.55), @0.26, @0.66, @0.62],
-                @[(__bridge id)LivelyColor(0.28, 0.46, 1.00, 0.45), @0.74, @0.54, @0.72],
-                @[(__bridge id)LivelyColor(0.62, 0.26, 1.00, 0.34), @0.52, @0.24, @0.56]]
-            : @[@[(__bridge id)LivelyColor(0.48, 0.18, 0.95, 0.70), @0.38, @0.55, @1.05],
-                @[(__bridge id)LivelyColor(0.15, 0.45, 1.00, 0.55), @0.68, @0.60, @0.95],
-                @[(__bridge id)LivelyColor(0.95, 0.25, 0.70, 0.45), @0.55, @0.30, @0.80]];
+            ? @[@[(__bridge_transfer id)LivelyColor(0.16, 0.95, 0.66, 0.55), @0.26, @0.66, @0.62],
+                @[(__bridge_transfer id)LivelyColor(0.28, 0.46, 1.00, 0.45), @0.74, @0.54, @0.72],
+                @[(__bridge_transfer id)LivelyColor(0.62, 0.26, 1.00, 0.34), @0.52, @0.24, @0.56]]
+            : @[@[(__bridge_transfer id)LivelyColor(0.48, 0.18, 0.95, 0.70), @0.38, @0.55, @1.05],
+                @[(__bridge_transfer id)LivelyColor(0.15, 0.45, 1.00, 0.55), @0.68, @0.60, @0.95],
+                @[(__bridge_transfer id)LivelyColor(0.95, 0.25, 0.70, 0.45), @0.55, @0.30, @0.80]];
 
         for (NSUInteger index = 0; index < specs.count; index++) {
             NSArray *spec = specs[index];
@@ -132,8 +157,10 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
             CGFloat spread = [spec[3] doubleValue];
 
             CAGradientLayer *blob = LivelyGradient(
-                @[(__bridge id)color, (__bridge_transfer id)CGColorCreateCopyWithAlpha(color, 0.0)],
-                @[@0, @1], CGPointMake(0.5, 0.5), CGPointMake(1, 1));
+                @[(__bridge id)color,
+                  (__bridge_transfer id)CGColorCreateCopyWithAlpha(color, 0.35),
+                  (__bridge_transfer id)CGColorCreateCopyWithAlpha(color, 0.0)],
+                @[@0, @0.45, @1], CGPointMake(0.5, 0.5), CGPointMake(1, 1));
             blob.type = kCAGradientLayerRadial;
             blob.compositingFilter = @"screenBlendMode";
             CGFloat side = MAX(size.width, size.height) * spread;
@@ -174,9 +201,12 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
                        (__bridge_transfer id)LivelyColor(0.02, 0.03, 0.08, 1),
                        (__bridge_transfer id)LivelyColor(0.008, 0.011, 0.03, 1)];
         start = CGPointMake(0.5, 0); end = CGPointMake(0.5, 1);
-        for (NSNumber *scale in @[@0.06, @0.035, @0.08]) {
-            CAEmitterCell *cell = LivelyCell(LivelyDotImage(8, NSColor.whiteColor),
-                                            1.4, 45, 7, scale.doubleValue);
+        for (NSArray *spec in @[@[@8, @1.4, @7, @0.06], @[@5, @2.2, @5, @0.035],
+                                @[@12, @0.4, @9, @0.08]]) {
+            CAEmitterCell *cell = LivelyCell(
+                LivelyDotImage([spec[0] doubleValue], NSColor.whiteColor),
+                [spec[1] doubleValue], 45, [spec[2] doubleValue],
+                [spec[3] doubleValue]);
             cell.emissionRange = M_PI * 2;
             [cells addObject:cell];
         }
@@ -188,15 +218,21 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
         cell.emissionLongitude = -M_PI / 2;
         cell.emissionRange = 0.06;
         cell.alphaSpeed = -0.35;
-        cell.color = LivelyColor(0.55, 0.70, 0.85, 0.45);
+        cell.yAcceleration = -350;
+        CGColorRef rain = LivelyColor(0.55, 0.70, 0.85, 0.45);
+        cell.color = rain;
+        CGColorRelease(rain);
         [cells addObject:cell];
     } else if ([preset isEqual:@"snow"]) {
         background = @[(__bridge_transfer id)LivelyColor(0.03, 0.05, 0.08, 1),
                        (__bridge_transfer id)LivelyColor(0.10, 0.15, 0.20, 1),
                        (__bridge_transfer id)LivelyColor(0.04, 0.06, 0.10, 1)];
-        for (NSNumber *scale in @[@0.05, @0.08, @0.03]) {
-            CAEmitterCell *cell = LivelyCell(LivelyDotImage(8, NSColor.whiteColor),
-                                            4, 45, 55, scale.doubleValue);
+        for (NSArray *spec in @[@[@8, @5, @55, @0.05], @[@12, @2.4, @35, @0.08],
+                                @[@5, @3, @75, @0.03]]) {
+            CAEmitterCell *cell = LivelyCell(
+                LivelyDotImage([spec[0] doubleValue], NSColor.whiteColor),
+                [spec[1] doubleValue], 45, [spec[2] doubleValue],
+                [spec[3] doubleValue]);
             cell.emissionLongitude = -M_PI / 2;
             cell.emissionRange = M_PI / 4;
             cell.alphaSpeed = -0.02;
@@ -207,12 +243,18 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
                        (__bridge_transfer id)LivelyColor(0.18, 0.09, 0.04, 1),
                        (__bridge_transfer id)LivelyColor(0.03, 0.02, 0.02, 1)];
         start = CGPointMake(0.2, 0.1); end = CGPointMake(0.8, 1);
-        for (NSNumber *scale in @[@2.2, @1.5, @3.0]) {
+        for (NSArray *spec in @[@[@1.0, @0.76, @0.42, @0.35, @2.2, @1.2],
+                                @[@1.0, @0.48, @0.36, @0.30, @1.5, @1.6],
+                                @[@1.0, @0.92, @0.65, @0.25, @3.0, @0.7]]) {
             CAEmitterCell *cell = LivelyCell(LivelyDotImage(64, NSColor.whiteColor),
-                                            1.2, 40, 14, scale.doubleValue);
+                                            [spec[5] doubleValue], 40, 14,
+                                            [spec[4] doubleValue]);
             cell.emissionRange = M_PI * 2;
             cell.alphaSpeed = -0.015;
-            cell.color = LivelyColor(1.0, 0.72, 0.42, 0.32);
+            CGColorRef warm = LivelyColor([spec[0] doubleValue], [spec[1] doubleValue],
+                                          [spec[2] doubleValue], [spec[3] doubleValue]);
+            cell.color = warm;
+            CGColorRelease(warm);
             [cells addObject:cell];
         }
     } else {   // lava
@@ -220,13 +262,18 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
                        (__bridge_transfer id)LivelyColor(0.16, 0.03, 0.02, 1),
                        (__bridge_transfer id)LivelyColor(0.02, 0.01, 0.02, 1)];
         start = CGPointMake(0.5, 0); end = CGPointMake(0.5, 1);
-        for (NSNumber *scale in @[@2.0, @1.3]) {
+        for (NSArray *spec in @[@[@1.0, @0.38, @0.08, @0.40, @2.0, @1.4],
+                                @[@1.0, @0.72, @0.30, @0.30, @1.3, @1.0]]) {
             CAEmitterCell *cell = LivelyCell(LivelyDotImage(64, NSColor.whiteColor),
-                                            1.2, 22, 26, scale.doubleValue);
+                                            [spec[5] doubleValue], 22, 26,
+                                            [spec[4] doubleValue]);
             cell.emissionLongitude = M_PI / 2;
             cell.emissionRange = 0.5;
             cell.alphaSpeed = -0.02;
-            cell.color = LivelyColor(1.0, 0.45, 0.12, 0.35);
+            CGColorRef ember = LivelyColor([spec[0] doubleValue], [spec[1] doubleValue],
+                                           [spec[2] doubleValue], [spec[3] doubleValue]);
+            cell.color = ember;
+            CGColorRelease(ember);
             [cells addObject:cell];
         }
     }
@@ -289,8 +336,13 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
     }
     if (!self.scenePaused) return;
     self.scenePaused = NO;
-    self.content.layer.speed = 1;
-    self.content.layer.timeOffset = 0;
+    // Resume from the frozen time, not from the start of the animation.
+    CALayer *layer = self.content.layer;
+    CFTimeInterval paused = layer.timeOffset;
+    layer.speed = 1;
+    layer.timeOffset = 0;
+    layer.beginTime = 0;
+    layer.beginTime = [layer convertTime:CACurrentMediaTime() fromLayer:nil] - paused;
 }
 
 - (void)stopAnimation {
@@ -354,7 +406,13 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
     if ([kind isEqual:@"preset"]) {
         [self showPreset:source];
     } else if ([source hasPrefix:@"https://"]) {
-        [self showWeb:[NSURL URLWithString:source] mute:mute];
+        NSURL *url = [NSURL URLWithString:source];
+        // A local or private address is refused, as the app refuses it.
+        if (url && LivelyPublicHost(url.host)) {
+            [self showWeb:url mute:mute];
+        } else {
+            [self showPreset:@"aurora"];
+        }
     } else if ([source hasPrefix:@"http://"]) {
         // The app refuses a plain http page, so the saver refuses it too:
         // a network can change the page on the way.
@@ -426,12 +484,19 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
         : AVLayerVideoGravityResizeAspectFill;
     layer.frame = self.bounds;
 
+    CALayer *root = [CALayer layer];
+    root.backgroundColor = NSColor.blackColor.CGColor;
+    root.masksToBounds = YES;
+    // A preset sits behind the video, so a file that cannot play leaves this
+    // scene in view instead of a black screen.
+    CALayer *behind = LivelyPresetLayer(@"aurora", self.bounds.size);
+    behind.frame = self.bounds;
+    [root addSublayer:behind];
+    [root addSublayer:layer];
+
     NSView *view = [[NSView alloc] initWithFrame:self.bounds];
     view.wantsLayer = YES;
-    view.layer = [CALayer layer];
-    view.layer.backgroundColor = NSColor.blackColor.CGColor;
-    view.layer.masksToBounds = YES;
-    [view.layer addSublayer:layer];
+    view.layer = root;
     view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [self addSubview:view];
 

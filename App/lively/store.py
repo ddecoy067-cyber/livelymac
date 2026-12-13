@@ -13,7 +13,7 @@ import uuid
 from urllib.parse import urlsplit
 
 from . import library
-from .models import FIT_MODES, WallpaperItem, kind_for, preset_items
+from .models import FIT_MODES, WallpaperItem, kind_for, preset_items, public_host
 
 
 def default_support_dir() -> str:
@@ -138,8 +138,9 @@ class WallpaperStore:
             or not parts.hostname
             or parts.username
             or parts.password
+            or not public_host(parts.hostname)
         ):
-            return "Enter a full https web address."
+            return "Enter a public https web address. A local address is not allowed."
         item = WallpaperItem(name=parts.hostname, kind="web", source=text)
         self.items.append(item)
         if not self._show(item):

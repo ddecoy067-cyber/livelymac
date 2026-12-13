@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import uuid
 from dataclasses import dataclass, field
@@ -9,6 +10,22 @@ from dataclasses import dataclass, field
 VIDEO_EXT = {"mp4", "mov", "m4v", "mpg", "mpeg", "avi"}
 WEB_EXT = {"webm", "html", "htm"}
 IMAGE_EXT = {"png", "jpg", "jpeg", "gif", "heic", "webp", "bmp", "tif", "tiff"}
+
+
+def public_host(hostname: str) -> bool:
+    """False for a local or private name, which a wallpaper must not load."""
+    name = hostname.rstrip(".").lower()
+    if name in ("localhost", "0.0.0.0", "::1", "::"):
+        return False
+    if name.endswith((".localhost", ".local", ".internal", ".home.arpa")):
+        return False
+    try:
+        address = ipaddress.ip_address(name)
+    except ValueError:
+        return True                 # a normal name; the network resolves it
+    return not (address.is_private or address.is_loopback or address.is_link_local
+                or address.is_reserved or address.is_multicast
+                or address.is_unspecified)
 
 
 @dataclass

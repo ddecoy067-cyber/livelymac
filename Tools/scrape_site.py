@@ -43,6 +43,29 @@ def is_font(url: str) -> bool:
     return any(path.endswith(ext) for ext in FONT_EXT)
 
 
+def rule_matches(path: str, rule: str) -> bool:
+    """True when a robots.txt rule blocks this path.
+
+    A rule holds a folder, not a word: "/en" blocks "/en/page", but it must
+    not block "/energy".
+    """
+    if not rule:
+        return False
+    if "*" in rule or "$" in rule:
+        # "*" stands for any text and "$" for the end of the path.
+        pattern = ""
+        for part in re.split(r"([*$])", rule):
+            if part == "*":
+                pattern += ".*"
+            elif part == "$":
+                pattern += "$"
+            else:
+                pattern += re.escape(part)
+        return re.fullmatch(pattern, path) is not None
+    rule = urllib.parse.urlsplit(urllib.parse.urljoin(BASE, rule)).path or "/"
+    return path == rule or path.startswith(rule.rstrip("/") + "/")
+
+
 class Fetcher:
     def __init__(self, cache: Path, delay: float) -> None:
         self.cache = cache
@@ -101,7 +124,7 @@ class Fetcher:
                 active = value in ("*", "livemac-site-archiver", "livelymac-site-archiver")
             elif field == "disallow" and active and value:
                 rules.append(value)
-        return not any(path.startswith(rule) for rule in rules)
+        return not any(rule_matches(path, rule) for rule in rules)
 
 
 def page_rel(url: str) -> str:
@@ -302,7 +325,10 @@ def main() -> int:
         for font in gone:
             removed_fonts[font] = {"page": url}
         target = local_path(url, site)
-        assert target is not None
+        if target is None:
+            # A page that falls outside the copy is skipped, not a crash.
+            print("skip %s: the path is not inside the copy" % url, file=sys.stderr)
+            continue
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(html, encoding="utf-8")
         saved.append(str(target.relative_to(args.out)))

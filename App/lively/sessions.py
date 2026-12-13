@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import base64
 import os
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import objc
 from AppKit import (
@@ -36,9 +36,12 @@ from Quartz import CALayer, CATransaction
 from WebKit import (
     WKWebView,
     WKWebViewConfiguration,
+    WKWebsiteDataStore,
     WKUserScript,
     WKUserScriptInjectionTimeAtDocumentEnd,
 )
+
+from .models import public_host
 
 GRAVITY = {
     "fill": AVLayerVideoGravityResizeAspectFill,
@@ -107,6 +110,10 @@ class WallpaperSession:
         pass
 
     def set_fit(self, fit: str) -> None:
+        pass
+
+    def forget_surface(self, view) -> None:
+        """The engine dropped this surface.  Stop it and release it."""
         pass
 
     def invalidate(self) -> None:
@@ -190,6 +197,12 @@ class VideoSession(WallpaperSession):
         self.fit = fit
         for view in self.layers:
             view._player_layer.setVideoGravity_(GRAVITY[fit])
+
+    def forget_surface(self, view) -> None:
+        view._player_layer.setPlayer_(None)
+        view._scene.stop()
+        if view in self.layers:
+            self.layers.remove(view)
 
     def invalidate(self) -> None:
         self.player.pause()
@@ -289,6 +302,12 @@ class GifSession(WallpaperSession):
         for view in self.views:
             self._load(view)
 
+    def forget_surface(self, view) -> None:
+        view.stopLoading()
+        view.removeFromSuperview()
+        if view in self.views:
+            self.views.remove(view)
+
     def set_paused(self, paused: bool) -> None:
         value = bool(paused)
         if value == self.paused:
@@ -325,6 +344,10 @@ class ImageSession(WallpaperSession):
         for view in self.views:
             view._image_layer.setContentsGravity_(CONTENTS_GRAVITY[fit])
 
+    def forget_surface(self, view) -> None:
+        if view in self.views:
+            self.views.remove(view)
+
 
 # ---------------------------------------------------------------- web
 class WebSession(WallpaperSession):
@@ -336,6 +359,9 @@ class WebSession(WallpaperSession):
 
     def make_surface(self, frame) -> NSView:
         configuration = WKWebViewConfiguration.alloc().init()
+        # No saved cookies or site data: one wallpaper cannot read what another
+        # wallpaper stored, and nothing survives the quit.
+        configuration.setWebsiteDataStore_(WKWebsiteDataStore.nonPersistentDataStore())
         configuration.setMediaTypesRequiringUserActionForPlayback_(0)
         configuration.defaultWebpagePreferences().setAllowsContentJavaScript_(True)
 
@@ -389,6 +415,13 @@ class WebSession(WallpaperSession):
             view.evaluateJavaScript_completionHandler_(script, None)
             view.evaluateJavaScript_completionHandler_(watch, None)
 
+    def forget_surface(self, view) -> None:
+        view.stopLoading()
+        view.loadHTMLString_baseURL_("", None)
+        view.removeFromSuperview()
+        if view in self.views:
+            self.views.remove(view)
+
     def invalidate(self) -> None:
         for view in self.views:
             view.stopLoading()
@@ -417,6 +450,11 @@ class PresetSession(WallpaperSession):
         for view in self.surfaces:
             view.setScenePaused_(paused)
 
+    def forget_surface(self, view) -> None:
+        view.stopScene()
+        if view in self.surfaces:
+            self.surfaces.remove(view)
+
     def invalidate(self) -> None:
         for view in self.surfaces:
             view.stopScene()
@@ -432,6 +470,10 @@ def make_session(item, options) -> WallpaperSession | None:
     if not source:
         return None
     if item.is_remote:
+        # A saved address can be old, from before the local-address rule.
+        host = urlsplit(source).hostname or ""
+        if not public_host(host):
+            return None
         # A plain http page can be changed on the way to this Mac.
         return WebSession(source, options["muted"]) if source.lower().startswith("https://") else None
     if not os.path.exists(source):
