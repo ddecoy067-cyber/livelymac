@@ -295,9 +295,30 @@ refuses a letter it does not know. The font is new: every outline comes from a
 picture, and the name table lists the pictures.
 
 Pictures that have no extension in their name are fine: the kind comes from the
-first bytes of the file. The site `www.wallpaperengine.space` sits behind a
-Vercel security check and answers 429 to some addresses, so the safe way is to
-save the pictures first and use `--images`.
+first bytes of the file.
+
+`--site` reads a page and saves the pictures it links to. Some sites, such as
+`www.wallpaperengine.space`, sit behind a bot check and answer 429 ("Vercel
+Security Checkpoint"). The tool waits and tries three times. Then it tries a
+real browser, when Playwright is installed:
+
+```sh
+python3 -m pip install playwright
+python3 -m playwright install chromium
+```
+
+Without Playwright, save the page in your browser (File > Save As, HTML only)
+and give the saved copy. The address still says where the page came from, so
+the relative links work:
+
+```sh
+python3 Tools/font_maker.py --sample Letters.png --text ABC \
+    --site https://www.wallpaperengine.space/wallpaper --page saved.html
+```
+
+The pictures themselves come from `media.wallpaperengine.space`, which is not
+behind the check, so a saved page is enough. `--images` with a folder of saved
+pictures always works.
 
 > A font built this way copies the shapes of the pictures. Use it only on
 > pictures you have the right to use.
