@@ -1,0 +1,8 @@
+# Exact versions, so a build is the same on every machine.
+# Build with wheels only: Scripts/build.sh passes --only-binary :all:.
+pyobjc-framework-Cocoa==13.1
+pyobjc-framework-Quartz==13.1
+pyobjc-framework-CoreMedia==13.1
+pyobjc-framework-AVFoundation==13.1
+pyobjc-framework-WebKit==13.1
+pyobjc-framework-ServiceManagement==13.1

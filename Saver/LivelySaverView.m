@@ -1,0 +1,512 @@
+// The lock screen shows the selected screen saver, so this view is the lock
+// screen wallpaper.  It reads the same library file as the app.
+//
+// Objective-C, not Python: the system loads a .saver into its own process and
+// calls the principal class.  A Python bundle cannot be loaded there.
+
+#import <math.h>
+#import <ScreenSaver/ScreenSaver.h>
+#import <AVFoundation/AVFoundation.h>
+#import <WebKit/WebKit.h>
+#import <QuartzCore/QuartzCore.h>
+
+#pragma mark - Library
+
+static NSDictionary *LivelyLibrary(void) {
+    NSArray<NSString *> *paths = @[
+        [@"~/Library/Application Support/LiveMac/library.json" stringByExpandingTildeInPath],
+        [@"~/Library/Application Support/LivelyMac/library.json" stringByExpandingTildeInPath],
+        [[NSBundle bundleForClass:NSClassFromString(@"LivelySaverView")].resourcePath
+            stringByAppendingPathComponent:@"library.json"] ?: @""
+    ];
+    for (NSString *path in paths) {
+        NSData *data = [NSData dataWithContentsOfFile:path];
+        // A huge or unreadable file must not stop the screen saver.
+        if (!data || data.length > 8 * 1024 * 1024) continue;
+        id row = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+        if ([row isKindOfClass:[NSDictionary class]]) return row;
+    }
+    return @{};
+}
+
+static NSDictionary *LivelyActiveItem(NSDictionary *library) {
+    NSArray *items = library[@"items"];
+    if (![items isKindOfClass:[NSArray class]] || items.count == 0) return nil;
+    NSString *wanted = library[@"activeID"];
+    for (NSDictionary *row in items) {
+        if ([row isKindOfClass:[NSDictionary class]] && [row[@"id"] isEqual:wanted]) return row;
+    }
+    return items.firstObject;
+}
+
+static CGColorRef LivelyColor(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
+    return CGColorCreateGenericRGB(r, g, b, a);
+}
+
+#pragma mark - Presets
+
+static CAGradientLayer *LivelyGradient(NSArray *colors, NSArray *locations,
+                                       CGPoint start, CGPoint end) {
+    CAGradientLayer *layer = [CAGradientLayer layer];
+    layer.colors = colors;
+    layer.locations = locations;
+    layer.startPoint = start;
+    layer.endPoint = end;
+    return layer;
+}
+
+static id LivelyDotImage(CGFloat diameter, NSColor *color) {
+    NSInteger side = MAX(4, (NSInteger)lround(diameter));
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(side, side)];
+    [image lockFocus];
+    NSGradient *gradient = [[NSGradient alloc]
+        initWithColors:@[color, [color colorWithAlphaComponent:0]]];
+    [gradient drawInRect:NSMakeRect(0, 0, side, side) relativeCenterPosition:NSMakePoint(0.5, 0.5)];
+    [image unlockFocus];
+    CGImageRef cg = [image CGImageForProposedRect:NULL context:NULL hints:NULL];
+    // The image is local, so hand the cell its own copy and let ARC free it.
+    return (__bridge_transfer id)CGImageCreateCopy(cg);
+}
+
+static id LivelyStreakImage(void) {
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(3, 30)];
+    [image lockFocus];
+    NSGradient *gradient = [[NSGradient alloc] initWithColors:@[
+        NSColor.clearColor, NSColor.whiteColor, NSColor.clearColor]];
+    [gradient drawInRect:NSMakeRect(0, 0, 3, 30) angle:90];
+    [image unlockFocus];
+    CGImageRef cg = [image CGImageForProposedRect:NULL context:NULL hints:NULL];
+    return (__bridge_transfer id)CGImageCreateCopy(cg);
+}
+
+static CAEmitterCell *LivelyCell(id contents, CGFloat birth, CGFloat lifetime,
+                                 CGFloat velocity, CGFloat scale) {
+    CAEmitterCell *cell = [CAEmitterCell emitterCell];
+    cell.birthRate = birth;
+    cell.lifetime = lifetime;
+    cell.velocity = velocity;
+    cell.velocityRange = velocity;
+    cell.scale = scale;
+    cell.scaleRange = scale * 0.6;
+    cell.contents = contents;
+    return cell;
+}
+
+static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
+    CALayer *root = [CALayer layer];
+    root.masksToBounds = YES;
+    root.backgroundColor = NSColor.blackColor.CGColor;
+
+    if ([preset isEqual:@"aurora"] || [preset isEqual:@"nebula"]) {
+        BOOL aurora = [preset isEqual:@"aurora"];
+        CAGradientLayer *base = aurora
+            ? LivelyGradient(@[(__bridge_transfer id)LivelyColor(0.01, 0.05, 0.07, 1),
+                               (__bridge_transfer id)LivelyColor(0.02, 0.16, 0.14, 1),
+                               (__bridge_transfer id)LivelyColor(0.01, 0.03, 0.06, 1)],
+                             @[@0, @0.55, @1], CGPointMake(0.5, 0), CGPointMake(0.5, 1))
+            : LivelyGradient(@[(__bridge_transfer id)LivelyColor(0.02, 0.01, 0.05, 1),
+                               (__bridge_transfer id)LivelyColor(0.10, 0.02, 0.18, 1),
+                               (__bridge_transfer id)LivelyColor(0.01, 0.02, 0.08, 1)],
+                             @[@0, @0.5, @1], CGPointMake(0.1, 0.2), CGPointMake(0.9, 1));
+        base.frame = CGRectMake(0, 0, size.width, size.height);
+        [root addSublayer:base];
+
+        NSArray *specs = aurora
+            ? @[@[(__bridge id)LivelyColor(0.16, 0.95, 0.66, 0.55), @0.26, @0.66, @0.62],
+                @[(__bridge id)LivelyColor(0.28, 0.46, 1.00, 0.45), @0.74, @0.54, @0.72],
+                @[(__bridge id)LivelyColor(0.62, 0.26, 1.00, 0.34), @0.52, @0.24, @0.56]]
+            : @[@[(__bridge id)LivelyColor(0.48, 0.18, 0.95, 0.70), @0.38, @0.55, @1.05],
+                @[(__bridge id)LivelyColor(0.15, 0.45, 1.00, 0.55), @0.68, @0.60, @0.95],
+                @[(__bridge id)LivelyColor(0.95, 0.25, 0.70, 0.45), @0.55, @0.30, @0.80]];
+
+        for (NSUInteger index = 0; index < specs.count; index++) {
+            NSArray *spec = specs[index];
+            CGColorRef color = (__bridge CGColorRef)spec[0];
+            CGFloat x = [spec[1] doubleValue], y = [spec[2] doubleValue];
+            CGFloat spread = [spec[3] doubleValue];
+
+            CAGradientLayer *blob = LivelyGradient(
+                @[(__bridge id)color, (__bridge_transfer id)CGColorCreateCopyWithAlpha(color, 0.0)],
+                @[@0, @1], CGPointMake(0.5, 0.5), CGPointMake(1, 1));
+            blob.type = kCAGradientLayerRadial;
+            blob.compositingFilter = @"screenBlendMode";
+            CGFloat side = MAX(size.width, size.height) * spread;
+            blob.bounds = CGRectMake(0, 0, side, side);
+            blob.position = CGPointMake(size.width * x, size.height * y);
+            [root addSublayer:blob];
+
+            if (aurora) {
+                CABasicAnimation *drift = [CABasicAnimation animationWithKeyPath:@"position"];
+                drift.duration = 30 + index * 6;
+                drift.repeatCount = HUGE_VALF;
+                drift.autoreverses = YES;
+                drift.fromValue = [NSValue valueWithCGPoint:blob.position];
+                drift.toValue = [NSValue valueWithCGPoint:CGPointMake(
+                    blob.position.x + size.width * 0.10,
+                    blob.position.y + size.height * 0.08)];
+                [blob addAnimation:drift forKey:@"drift"];
+            } else {
+                CABasicAnimation *spin = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+                spin.toValue = @(M_PI * 2);
+                spin.duration = 240;
+                spin.repeatCount = HUGE_VALF;
+                [root addAnimation:spin forKey:@"spin"];
+            }
+        }
+        return root;
+    }
+
+    // Emitter scenes.
+    NSArray *background;
+    CGPoint start = CGPointMake(0.5, 1), end = CGPointMake(0.5, 0);
+    NSMutableArray *cells = [NSMutableArray array];
+
+    if ([preset isEqual:@"starfield"]) {
+        background = @[(__bridge_transfer id)LivelyColor(0.008, 0.011, 0.03, 1),
+                       (__bridge_transfer id)LivelyColor(0.02, 0.03, 0.08, 1),
+                       (__bridge_transfer id)LivelyColor(0.008, 0.011, 0.03, 1)];
+        start = CGPointMake(0.5, 0); end = CGPointMake(0.5, 1);
+        for (NSNumber *scale in @[@0.06, @0.035, @0.08]) {
+            CAEmitterCell *cell = LivelyCell(LivelyDotImage(8, NSColor.whiteColor),
+                                            1.4, 45, 7, scale.doubleValue);
+            cell.emissionRange = M_PI * 2;
+            [cells addObject:cell];
+        }
+    } else if ([preset isEqual:@"rain"]) {
+        background = @[(__bridge_transfer id)LivelyColor(0.02, 0.03, 0.04, 1),
+                       (__bridge_transfer id)LivelyColor(0.06, 0.10, 0.13, 1),
+                       (__bridge_transfer id)LivelyColor(0.02, 0.03, 0.05, 1)];
+        CAEmitterCell *cell = LivelyCell(LivelyStreakImage(), 70, 2.5, 1000, 0.7);
+        cell.emissionLongitude = -M_PI / 2;
+        cell.emissionRange = 0.06;
+        cell.alphaSpeed = -0.35;
+        cell.color = LivelyColor(0.55, 0.70, 0.85, 0.45);
+        [cells addObject:cell];
+    } else if ([preset isEqual:@"snow"]) {
+        background = @[(__bridge_transfer id)LivelyColor(0.03, 0.05, 0.08, 1),
+                       (__bridge_transfer id)LivelyColor(0.10, 0.15, 0.20, 1),
+                       (__bridge_transfer id)LivelyColor(0.04, 0.06, 0.10, 1)];
+        for (NSNumber *scale in @[@0.05, @0.08, @0.03]) {
+            CAEmitterCell *cell = LivelyCell(LivelyDotImage(8, NSColor.whiteColor),
+                                            4, 45, 55, scale.doubleValue);
+            cell.emissionLongitude = -M_PI / 2;
+            cell.emissionRange = M_PI / 4;
+            cell.alphaSpeed = -0.02;
+            [cells addObject:cell];
+        }
+    } else if ([preset isEqual:@"bokeh"]) {
+        background = @[(__bridge_transfer id)LivelyColor(0.05, 0.03, 0.02, 1),
+                       (__bridge_transfer id)LivelyColor(0.18, 0.09, 0.04, 1),
+                       (__bridge_transfer id)LivelyColor(0.03, 0.02, 0.02, 1)];
+        start = CGPointMake(0.2, 0.1); end = CGPointMake(0.8, 1);
+        for (NSNumber *scale in @[@2.2, @1.5, @3.0]) {
+            CAEmitterCell *cell = LivelyCell(LivelyDotImage(64, NSColor.whiteColor),
+                                            1.2, 40, 14, scale.doubleValue);
+            cell.emissionRange = M_PI * 2;
+            cell.alphaSpeed = -0.015;
+            cell.color = LivelyColor(1.0, 0.72, 0.42, 0.32);
+            [cells addObject:cell];
+        }
+    } else {   // lava
+        background = @[(__bridge_transfer id)LivelyColor(0.02, 0.01, 0.01, 1),
+                       (__bridge_transfer id)LivelyColor(0.16, 0.03, 0.02, 1),
+                       (__bridge_transfer id)LivelyColor(0.02, 0.01, 0.02, 1)];
+        start = CGPointMake(0.5, 0); end = CGPointMake(0.5, 1);
+        for (NSNumber *scale in @[@2.0, @1.3]) {
+            CAEmitterCell *cell = LivelyCell(LivelyDotImage(64, NSColor.whiteColor),
+                                            1.2, 22, 26, scale.doubleValue);
+            cell.emissionLongitude = M_PI / 2;
+            cell.emissionRange = 0.5;
+            cell.alphaSpeed = -0.02;
+            cell.color = LivelyColor(1.0, 0.45, 0.12, 0.35);
+            [cells addObject:cell];
+        }
+    }
+
+    CAGradientLayer *base = LivelyGradient(background, @[@0, @0.55, @1], start, end);
+    base.frame = CGRectMake(0, 0, size.width, size.height);
+    [root addSublayer:base];
+
+    CAEmitterLayer *emitter = [CAEmitterLayer layer];
+    emitter.emitterCells = cells;
+    emitter.emitterShape = kCAEmitterLayerRectangle;
+    emitter.renderMode = kCAEmitterLayerAdditive;
+    emitter.frame = CGRectMake(0, 0, size.width, size.height);
+    emitter.emitterPosition = CGPointMake(size.width / 2, size.height / 2);
+    emitter.emitterSize = size;
+    [root addSublayer:emitter];
+    return root;
+}
+
+#pragma mark - View
+
+@interface LivelySaverView : ScreenSaverView
+@end
+
+@interface LivelySaverView ()
+@property(nonatomic, strong) NSView *content;
+@property(nonatomic, strong) AVPlayer *player;
+@property(nonatomic, strong) AVPlayerLayer *playerLayer;
+@property(nonatomic, strong) WKWebView *webView;
+@property(nonatomic, strong) id endObserver;
+@property(nonatomic, copy) NSString *presetID;
+@property(nonatomic, assign) CGSize presetSize;
+@property(nonatomic, assign) BOOL built;
+@property(nonatomic, assign) BOOL scenePaused;
+@end
+
+@implementation LivelySaverView
+
+- (instancetype)initWithFrame:(NSRect)frame isPreview:(BOOL)isPreview {
+    self = [super initWithFrame:frame isPreview:isPreview];
+    if (self) {
+        self.wantsLayer = YES;
+        self.layer.backgroundColor = NSColor.blackColor.CGColor;
+        self.autoresizesSubviews = YES;
+        [self build];
+    }
+    return self;
+}
+
+- (void)startAnimation {
+    [super startAnimation];
+    if (!self.built) [self build];
+    if (self.player) [self.player play];
+    if (self.webView) {
+        [self.webView evaluateJavaScript:
+            @"document.querySelectorAll('video, audio').forEach(function (e) {"
+             " if (e.dataset.livelyPaused) { delete e.dataset.livelyPaused;"
+             " e.play().catch(function () {}); } });"
+            completionHandler:nil];
+    }
+    if (!self.scenePaused) return;
+    self.scenePaused = NO;
+    self.content.layer.speed = 1;
+    self.content.layer.timeOffset = 0;
+}
+
+- (void)stopAnimation {
+    [super stopAnimation];
+    if (self.player) [self.player pause];
+    if (self.webView) {
+        [self.webView evaluateJavaScript:
+            @"document.querySelectorAll('video, audio').forEach(function (e) {"
+             " if (!e.paused) { e.dataset.livelyPaused = '1'; e.pause(); } });"
+            completionHandler:nil];
+    }
+    if (self.scenePaused) return;
+    self.scenePaused = YES;
+    CALayer *layer = self.content.layer;
+    layer.timeOffset = [layer convertTime:CACurrentMediaTime() fromLayer:nil];
+    layer.speed = 0;
+}
+
+- (void)layout {
+    [super layout];
+    if (!self.built) return;
+
+    // A scene is drawn for one size.  Draw it again when the view changes size.
+    if (self.presetID && !CGSizeEqualToSize(self.bounds.size, self.presetSize)) {
+        NSString *preset = self.presetID;
+        [self removeContent];
+        [self showPreset:preset];
+    }
+    self.content.frame = self.bounds;
+    self.webView.frame = self.bounds;
+    self.playerLayer.frame = self.bounds;
+}
+
+#pragma mark Build
+
+- (void)build {
+    if (self.built) return;
+    self.built = YES;
+
+    NSDictionary *library = LivelyLibrary();
+    NSDictionary *item = LivelyActiveItem(library);
+    NSString *fit = [library[@"fit"] isKindOfClass:[NSString class]] ? library[@"fit"] : @"fill";
+    BOOL mute = [library[@"muteVideo"] isKindOfClass:[NSNumber class]]
+        ? [library[@"muteVideo"] boolValue] : YES;
+
+    [self removeContent];
+
+    if (!item) {
+        [self showPreset:@"aurora"];
+        return;
+    }
+
+
+    NSString *kind = item[@"kind"];
+    NSString *source = item[@"source"];
+    if (![source isKindOfClass:[NSString class]]) {
+        [self showPreset:@"aurora"];
+        return;
+    }
+
+    if ([kind isEqual:@"preset"]) {
+        [self showPreset:source];
+    } else if ([source hasPrefix:@"https://"]) {
+        [self showWeb:[NSURL URLWithString:source] mute:mute];
+    } else if ([source hasPrefix:@"http://"]) {
+        // The app refuses a plain http page, so the saver refuses it too:
+        // a network can change the page on the way.
+        [self showPreset:@"aurora"];
+    } else if ([kind isEqual:@"video"]) {
+        [self showVideo:[NSURL fileURLWithPath:source] fit:fit mute:mute];
+    } else if ([kind isEqual:@"image"]) {
+        if ([[source.pathExtension lowercaseString] isEqual:@"gif"]) {
+            [self showGIF:[NSURL fileURLWithPath:source] fit:fit];
+        } else {
+            [self showImage:[NSURL fileURLWithPath:source] fit:fit];
+        }
+    } else {
+        [self showWeb:[NSURL fileURLWithPath:source] mute:mute];
+    }
+}
+
+- (void)removeContent {
+    if (self.endObserver) {
+        [[NSNotificationCenter defaultCenter] removeObserver:self.endObserver];
+        self.endObserver = nil;
+    }
+    [self.player pause];
+    [self.player replaceCurrentItemWithPlayerItem:nil];
+    self.player = nil;
+    self.playerLayer = nil;
+    self.presetID = nil;
+    [self.webView stopLoading];
+    [self.webView removeFromSuperview];
+    self.webView = nil;
+    [self.content removeFromSuperview];
+    self.content = nil;
+}
+
+- (void)showPreset:(NSString *)preset {
+    self.presetID = preset;
+    self.presetSize = self.bounds.size;
+
+    CALayer *root = LivelyPresetLayer(preset, self.bounds.size);
+    root.frame = self.bounds;
+    NSView *view = [[NSView alloc] initWithFrame:self.bounds];
+    view.wantsLayer = YES;
+    view.layer = root;
+    view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [self addSubview:view];
+    self.content = view;
+}
+
+- (void)showVideo:(NSURL *)url fit:(NSString *)fit mute:(BOOL)mute {
+    AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
+    AVPlayer *player = [AVPlayer playerWithPlayerItem:item];
+    player.muted = mute;
+    player.preventsDisplaySleepDuringVideoPlayback = NO;
+
+    __weak typeof(self) weakSelf = self;
+    self.endObserver = [[NSNotificationCenter defaultCenter]
+        addObserverForName:AVPlayerItemDidPlayToEndTimeNotification
+                    object:item
+                     queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+        AVPlayer *strongPlayer = weakSelf.player;
+        [strongPlayer seekToTime:kCMTimeZero];
+        [strongPlayer play];
+    }];
+
+    AVPlayerLayer *layer = [AVPlayerLayer playerLayerWithPlayer:player];
+    layer.videoGravity = [fit isEqual:@"fit"] ? AVLayerVideoGravityResizeAspect
+        : [fit isEqual:@"stretch"] ? AVLayerVideoGravityResize
+        : AVLayerVideoGravityResizeAspectFill;
+    layer.frame = self.bounds;
+
+    NSView *view = [[NSView alloc] initWithFrame:self.bounds];
+    view.wantsLayer = YES;
+    view.layer = [CALayer layer];
+    view.layer.backgroundColor = NSColor.blackColor.CGColor;
+    view.layer.masksToBounds = YES;
+    [view.layer addSublayer:layer];
+    view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [self addSubview:view];
+
+    self.player = player;
+    self.playerLayer = layer;
+    self.content = view;
+    [player play];
+}
+
+- (void)showImage:(NSURL *)url fit:(NSString *)fit {
+    NSImage *image = [[NSImage alloc] initWithContentsOfURL:url];
+    if (!image) {
+        [self showPreset:@"aurora"];
+        return;
+    }
+    CALayer *layer = [CALayer layer];
+    layer.contents = (__bridge id)[image CGImageForProposedRect:NULL context:NULL hints:NULL];
+    layer.contentsGravity = [fit isEqual:@"fit"] ? kCAGravityResizeAspect
+        : [fit isEqual:@"stretch"] ? kCAGravityResize
+        : kCAGravityResizeAspectFill;
+    layer.masksToBounds = YES;
+
+    NSView *view = [[NSView alloc] initWithFrame:self.bounds];
+    view.wantsLayer = YES;
+    view.layer = layer;
+    view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [self addSubview:view];
+    self.content = view;
+}
+
+- (void)showGIF:(NSURL *)url fit:(NSString *)fit {
+    WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
+    configuration.defaultWebpagePreferences.allowsContentJavaScript = NO;
+    WKWebView *view = [[WKWebView alloc] initWithFrame:self.bounds configuration:configuration];
+    view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    view.underPageBackgroundColor = NSColor.blackColor;
+
+    NSString *object = [fit isEqual:@"fit"] ? @"contain"
+        : [fit isEqual:@"stretch"] ? @"fill" : @"cover";
+    // Percent-encode the name: # ? & and ' would break the page or the URL.
+    NSMutableCharacterSet *plain = [NSMutableCharacterSet new];
+    [plain addCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"];
+    NSString *name = [url.lastPathComponent
+        stringByAddingPercentEncodingWithAllowedCharacters:plain];
+    NSString *html = [NSString stringWithFormat:
+        @"<html><body style='margin:0;background:#000;overflow:hidden'>"
+         "<img src='%@' style='width:100vw;height:100vh;object-fit:%@'></body></html>",
+        name, object];
+    [view loadHTMLString:html baseURL:[url URLByDeletingLastPathComponent]];
+
+    [self addSubview:view];
+    self.webView = view;
+    self.content = view;
+}
+
+- (void)showWeb:(NSURL *)url mute:(BOOL)mute {
+    WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
+    configuration.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
+    configuration.defaultWebpagePreferences.allowsContentJavaScript = YES;
+
+    if (mute) {
+        NSString *script =
+            @"document.addEventListener('DOMContentLoaded', function () {"
+             " document.querySelectorAll('video, audio').forEach(function (e) { e.muted = true; });"
+             " });";
+        [configuration.userContentController addUserScript:
+            [[WKUserScript alloc] initWithSource:script
+                                   injectionTime:WKUserScriptInjectionTimeAtDocumentEnd
+                                forMainFrameOnly:NO]];
+    }
+
+    WKWebView *view = [[WKWebView alloc] initWithFrame:self.bounds configuration:configuration];
+    view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    view.underPageBackgroundColor = NSColor.blackColor;
+    if (url.isFileURL) {
+        [view loadFileURL:url allowingReadAccessToURL:[url URLByDeletingLastPathComponent]];
+    } else {
+        [view loadRequest:[NSURLRequest requestWithURL:url]];
+    }
+
+    [self addSubview:view];
+    self.webView = view;
+    self.content = view;
+}
+
+@end
