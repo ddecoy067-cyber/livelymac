@@ -51,6 +51,7 @@ except ImportError:                    # an old PyObjC without ImageIO
     CGImageSourceCreateWithURL = None
 
 THUMB_MAX = 480                        # pixels of the long side of a preview
+THUMBS_PER_MESSAGE = 1                 # one decode per turn keeps the window live
 
 ALLOWED_LINK_HOSTS = (
     "livelywallpaper.net",
@@ -479,12 +480,13 @@ class LibraryUI:
     def new_thumbnails(self) -> dict[str, str]:
         """Only the previews that the page has not seen yet.
 
-        At most 8 per call, so a big import does not stop the window.  The rest
-        arrive on the next state change.
+        One preview per call, and this call runs on the main thread.  A video
+        preview decodes a frame, so a batch of them would freeze the window.
+        The rest arrive on the next turn, which redraws in between.
         """
         rows: dict[str, str] = {}
         for item in self.store.items:
-            if len(rows) >= 8:
+            if len(rows) >= THUMBS_PER_MESSAGE:
                 break
             key = self.thumb_key(item)
             if not key or key in self.sent_thumbs or key in self.failed_thumbs:

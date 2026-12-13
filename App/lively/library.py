@@ -115,8 +115,19 @@ def _safe_name(name: str) -> bool:
     return not any(part in ("..", ".") for part in parts)
 
 
-def validate_zip(path: str) -> None:
-    """Read the zip index before extraction and refuse unsafe content."""
+def free_bytes(folder: str | None = None) -> int:
+    """Free space on the disk that holds a folder, or -1 when unknown."""
+    try:
+        return shutil.disk_usage(folder or tempfile.gettempdir()).free
+    except OSError:
+        return -1
+
+
+def validate_zip(path: str) -> int:
+    """Read the zip index before extraction.  Return the unpacked size.
+
+    Unsafe content is refused here, before anything is written.
+    """
     try:
         with zipfile.ZipFile(path) as archive:
             infos = archive.infolist()
@@ -143,6 +154,7 @@ def validate_zip(path: str) -> None:
                     raise ImportError_("The .zip file expands too much. It was not opened.")
                 if compressed > 0 and total // compressed > MAX_ZIP_RATIO:
                     raise ImportError_("The .zip file expands too much. It was not opened.")
+            return total
     except zipfile.BadZipFile as error:
         raise ImportError_("The .zip file could not be opened.") from error
 
@@ -342,7 +354,14 @@ def import_contents(paths: list[str], support_dir: str) -> tuple[list[WallpaperI
             if os.path.isdir(path):
                 items.extend(_install_folder(path, None, support_dir, notes))
             elif os.path.splitext(path)[1].lower() == ".zip":
-                validate_zip(path)
+                total = validate_zip(path)
+                # The pack is unpacked and then copied, so it needs about
+                # twice its size.  Refuse now, not halfway through.
+                free = min(free_bytes(), free_bytes(support_dir))
+                if free >= 0 and total * 2 + 32 * 1024 * 1024 > free:
+                    raise ImportError_(
+                        "Not enough free disk space. This pack needs about twice its size."
+                    )
                 temp = tempfile.mkdtemp(prefix="LiveMac-")
                 try:
                     with zipfile.ZipFile(path) as archive:
