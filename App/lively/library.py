@@ -211,8 +211,9 @@ def _detect_pack(folder: str) -> tuple[str | None, str] | None:
             candidates.extend(str(value) for value in names if isinstance(value, str))
 
         for candidate in candidates[:200]:
-            if os.path.basename(candidate).startswith("."):
-                continue        # the copy skips dot files
+            parts = candidate.replace("\\", "/").split("/")
+            if any(part.startswith(".") for part in parts):
+                continue        # the copy skips dot files and dot folders
             media = confined(candidate, folder)
             if media and os.path.isfile(media):
                 return (title if isinstance(title, str) else None, media)

@@ -4,6 +4,11 @@
 
 set -euo pipefail
 
+if [ "$(uname -s)" != "Darwin" ]; then
+    echo "LiveMac builds on macOS 13 or later. This machine is not macOS." >&2
+    exit 1
+fi
+
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/dist/LiveMac.app"
 SAVER_BUILD="$ROOT/build/LiveMac.saver"
@@ -26,10 +31,29 @@ echo "== app bundle =="
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 mkdir -p "$APP/Contents/Resources/lively"
+
+# The icon comes from one 1024 px picture, so the build needs no extra tool.
+ICON_RULE=""
+if [ -f "$ROOT/Assets/LiveMac-1024.png" ] && command -v sips >/dev/null \
+    && command -v iconutil >/dev/null; then
+    echo "== icon =="
+    ICONSET="$ROOT/build/LiveMac.iconset"
+    rm -rf "$ICONSET"
+    mkdir -p "$ICONSET"
+    for size in 16 32 128 256 512; do
+        sips -z "$size" "$size" "$ROOT/Assets/LiveMac-1024.png" \
+            --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+        sips -z "$((size * 2))" "$((size * 2))" "$ROOT/Assets/LiveMac-1024.png" \
+            --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/LiveMac.icns"
+    ICON_RULE="    <key>CFBundleIconFile</key>
+    <string>LiveMac.icns</string>"
+fi
 cp "$ROOT"/App/lively/*.py "$APP/Contents/Resources/lively/"
 mkdir -p "$APP/Contents/Resources/ui"
 cp "$ROOT/App/ui/index.html" "$ROOT/App/ui/app.js" "$ROOT/App/ui/style.css" \
-   "$APP/Contents/Resources/ui/"
+   "$ROOT/App/ui/logo.png" "$APP/Contents/Resources/ui/"
 cp -R "$SAVER_BUILD" "$SAVER"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -48,9 +72,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0</string>
+    <string>1.1</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
+$ICON_RULE
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 ddecoy067-cyber</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>

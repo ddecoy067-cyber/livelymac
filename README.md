@@ -1,5 +1,9 @@
 # LiveMac
 
+<img src="Assets/LiveMac-1024.png" width="120" alt="LiveMac logo">
+
+Made by **ddecoy067-cyber**. Version 1.1.
+
 LiveMac is an animated wallpaper app for macOS. It is written in Python 3 and
 Objective-C. It uses no Swift. It draws a video, a GIF, a picture, a web page or
 a built-in scene on the desktop, behind the Finder icons. The lock screen can
@@ -40,7 +44,8 @@ codec packs. A Lively `scene.pkg` cannot be played on macOS.
 - **Packs**: install a Lively `.zip`, a Wallpaper Engine project folder, or one
   media file. Everything is copied into Application Support.
 - **Fit modes**: Fill, Fit and Stretch for videos, GIFs and pictures. A web page
-  sets its own size, so the list is disabled for it.
+  sets its own size, and a preset fills the screen, so the list is disabled for
+  them.
 - **Span across screens**: one wide wallpaper over every screen. Without it,
   each screen shows the same wallpaper.
 - **Pause in fullscreen apps**: the wallpaper freezes while a normal window
@@ -74,12 +79,16 @@ Scripts/build.sh
 open "dist/LiveMac.app"
 ```
 
-`build.sh` does four things:
+`build.sh` does five things:
 
 1. Builds `Saver/LivelySaverView.m` with clang into the `LiveMac.saver` bundle.
 2. Copies the Python package and the web interface into the app bundle.
-3. Makes a virtual environment in the bundle and installs `requirements.txt`.
-4. Signs the app and the saver ad hoc, so macOS can load them.
+3. Makes `LiveMac.icns` from `Assets/LiveMac-1024.png` with `sips` and
+   `iconutil`.
+4. Makes a virtual environment in the bundle and installs `requirements.txt`.
+5. Signs the app and the saver ad hoc, so macOS can load them.
+
+The script stops with a clear message on a machine that is not macOS.
 
 The build installs wheels only, from exact versions in `requirements.txt`, so a
 package cannot run its own build code.
@@ -140,6 +149,8 @@ LiveMac uses these libraries and frameworks:
   LiveMac. <https://fonts.google.com>
 - **brotli** — optional, for WOFF2 files in the font tool. MIT License.
   <https://github.com/google/brotli>
+- **The logo** — made for LiveMac with an image generator. It is not copied from
+  Lively or from another app. `Assets/LiveMac-1024.png`.
 
 The JavaScript page uses no library. The screen saver uses no library beyond
 the Apple frameworks above.
@@ -206,8 +217,9 @@ python3 -m unittest discover -s App/tests
 The tests cover the store, the importer, the zip checks and ratio, folder links,
 confined paths, the catalogue links, the pack limits, a broken library file,
 Launch at Login support, the one-file import, a second click on the active
-wallpaper, the span and fullscreen settings, and the data folder. They do not
-need macOS, PyObjC or a display.
+wallpaper, the span and fullscreen settings, the data folder, special files and
+a manifest that points into a dot folder. They do not need macOS, PyObjC or a
+display.
 
 ## Command line tools
 
@@ -242,6 +254,7 @@ App/lively/       the app (Python)
   main.py         menu bar and app start
 App/ui/           index.html, app.js, style.css
 App/tests/        tests for the logic (no macOS needed)
+Assets/           the 1024 px logo
 Saver/            the screen saver (Objective-C)
 Scripts/build.sh  the build
 Tools/            the font and site tools

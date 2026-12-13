@@ -309,6 +309,32 @@ class SpecialFileTests(unittest.TestCase):
         self.assertIn("No video", notes[0])
 
 
+class DotFolderPackTests(unittest.TestCase):
+    """A manifest must not pick a file that the copy will skip."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.support = os.path.join(self.dir.name, "support")
+        os.makedirs(self.support)
+
+    def test_a_dot_folder_media_file_is_not_chosen(self):
+        import zipfile
+
+        path = os.path.join(self.dir.name, "dots.zip")
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("pack/project.json", b'{"file": ".hidden/clip.mp4"}')
+            archive.writestr("pack/.hidden/clip.mp4", b"video")
+            archive.writestr("pack/poster.png", b"png")
+
+        items, notes = library.import_contents([path], self.support)
+        self.assertEqual(notes, [])
+        self.assertEqual(len(items), 1)
+        # The hidden clip was skipped, so the picture is used instead.
+        self.assertEqual(items[0].kind, "image")
+        self.assertTrue(items[0].source.endswith("poster.png"))
+
+
 class LivelyParityTests(unittest.TestCase):
     """The options that the macOS app copies from Lively."""
 

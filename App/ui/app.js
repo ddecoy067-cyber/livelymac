@@ -197,10 +197,14 @@ function render() {
   $("span").checked = !!state.span;
   $("pauseFullscreen").checked = state.pauseFullscreen !== false;
 
-  // A web page decides its own size, so scaling cannot change it.
-  const web = !!current && current.kind === "web";
-  $("fit").disabled = web;
-  $("fit").title = web ? "Scaling changes only videos and pictures." : "";
+  // A web page sets its own size, and a preset fills the screen.
+  const fixedSize = !!current && (current.kind === "web" || current.kind === "preset");
+  $("fit").disabled = fixedSize;
+  $("fit").title = fixedSize
+    ? (current.kind === "preset"
+      ? "A preset fills the screen."
+      : "Scaling changes only videos and pictures.")
+    : "";
 
   $("installSaver").textContent = state.saverInstalled
     ? "Update Screen Saver…"

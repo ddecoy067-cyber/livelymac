@@ -93,6 +93,12 @@ static CAEmitterCell *LivelyCell(id contents, CGFloat birth, CGFloat lifetime,
 }
 
 static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
+    // An unknown or old preset shows the aurora scene, as in the app.
+    NSArray *known = @[@"aurora", @"starfield", @"nebula", @"rain", @"snow", @"bokeh", @"lava"];
+    if (![preset isKindOfClass:[NSString class]] || ![known containsObject:preset]) {
+        preset = @"aurora";
+    }
+
     CALayer *root = [CALayer layer];
     root.masksToBounds = YES;
     root.backgroundColor = NSColor.blackColor.CGColor;

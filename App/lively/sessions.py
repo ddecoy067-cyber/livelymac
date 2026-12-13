@@ -72,6 +72,24 @@ MUTE_ON_LOAD_JS = (
     " document.querySelectorAll('video, audio').forEach(function (e) { e.muted = true; });"
     " });"
 )
+# A page can add a video after it loaded.  These watchers keep new media
+# paused or muted while the setting is on.
+PAUSE_WATCH_JS = (
+    "window.__liveMacPaused = true;"
+    " if (!window.__liveMacPauseWatch) { window.__liveMacPauseWatch = true;"
+    " document.addEventListener('play', function (event) {"
+    " if (window.__liveMacPaused && event.target && event.target.pause) {"
+    " event.target.pause(); } }, true); }"
+)
+PAUSE_WATCH_OFF_JS = "window.__liveMacPaused = false;"
+MUTE_WATCH_JS = (
+    "window.__liveMacMuted = true;"
+    " if (!window.__liveMacMuteWatch) { window.__liveMacMuteWatch = true;"
+    " document.addEventListener('play', function (event) {"
+    " if (window.__liveMacMuted && event.target) { event.target.muted = true; }"
+    " }, true); }"
+)
+MUTE_WATCH_OFF_JS = "window.__liveMacMuted = false;"
 
 
 class CannotShow(Exception):
@@ -324,8 +342,10 @@ class WebSession(WallpaperSession):
         scripts = []
         if self.muted:
             scripts.append(MUTE_ON_LOAD_JS)
+            scripts.append(MUTE_WATCH_JS)
         if self.paused:
             scripts.append(PAUSE_ON_LOAD_JS)
+            scripts.append(PAUSE_WATCH_JS)
         for script in scripts:
             configuration.userContentController().addUserScript_(
                 WKUserScript.alloc().initWithSource_injectionTime_forMainFrameOnly_(
@@ -353,8 +373,10 @@ class WebSession(WallpaperSession):
     def set_paused(self, paused: bool) -> None:
         self.paused = paused
         script = PAUSE_JS if paused else RESUME_JS
+        watch = PAUSE_WATCH_JS if paused else PAUSE_WATCH_OFF_JS
         for view in self.views:
             view.evaluateJavaScript_completionHandler_(script, None)
+            view.evaluateJavaScript_completionHandler_(watch, None)
 
     def set_muted(self, muted: bool) -> None:
         self.muted = bool(muted)
@@ -362,8 +384,10 @@ class WebSession(WallpaperSession):
             "document.querySelectorAll('video, audio').forEach(function (e) { e.muted = %s; });"
             % ("true" if muted else "false")
         )
+        watch = MUTE_WATCH_JS if muted else MUTE_WATCH_OFF_JS
         for view in self.views:
             view.evaluateJavaScript_completionHandler_(script, None)
+            view.evaluateJavaScript_completionHandler_(watch, None)
 
     def invalidate(self) -> None:
         for view in self.views:
