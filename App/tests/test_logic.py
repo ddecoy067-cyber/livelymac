@@ -56,7 +56,9 @@ class StoreTests(unittest.TestCase):
 
     def test_web_address_is_checked(self):
         for bad in ("file:///etc/passwd", "javascript:alert(1)", "example.com",
-                    "https://", "http://example.com"):
+                    "https://", "http://example.com", "https://localhost:8080/",
+                    "https://127.0.0.1/", "https://[::1]/", "https://router.local/",
+                    "https://192.168.1.1/"):
             self.assertIsNotNone(self.store.add_web_wallpaper(bad), bad)
         self.assertIsNone(self.store.add_web_wallpaper("https://example.com/wall"))
         self.assertEqual(self.store.active_item.kind, "web")

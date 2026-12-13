@@ -133,18 +133,22 @@ class PresetScene:
         pass
 
     def set_paused(self, paused: bool) -> None:
-        # Freeze the layer clock, then shift it back by the paused time, so
-        # the scene continues where it stopped instead of jumping ahead.
+        # Freeze the layer clock at the moment of the pause, then move the
+        # clock forward by the paused time, so the scene continues where it
+        # stopped instead of jumping to another point of the loop.
         if paused:
             if self._frozen_at is None:
                 self._frozen_at = self.root.convertTime_fromLayer_(CACurrentMediaTime(), None)
                 self.root.setSpeed_(0.0)
+                self.root.setTimeOffset_(self._frozen_at)
         else:
             if self._frozen_at is not None:
                 now = CACurrentMediaTime()
-                self.root.setTimeOffset_(now - self._frozen_at)
+                self.root.setSpeed_(1.0)
+                self.root.setTimeOffset_(0.0)
+                self.root.setBeginTime_(0.0)
+                self.root.setBeginTime_(now - self._frozen_at)
                 self._frozen_at = None
-            self.root.setSpeed_(1.0)
 
     def stop(self) -> None:
         self.root.removeAllAnimations()

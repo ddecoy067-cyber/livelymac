@@ -8,7 +8,6 @@ import sys
 if sys.platform != "darwin":
     raise SystemExit("LiveMac needs macOS 13 or later. It cannot run on Linux or Windows.")
 
-import objc
 from AppKit import (
     NSApplication,
     NSApplicationActivationPolicyRegular,

@@ -3,6 +3,9 @@
 #
 # GitHub retired the macos-14 image in November 2026.  macos-latest is the
 # current image, which is Apple Silicon.  The app it makes runs there.
+#
+# Each action is pinned to a commit, not a moving tag.  A changed tag would
+# let new code run in this build.
 
 name: macOS build
 
@@ -26,10 +29,10 @@ jobs:
     timeout-minutes: 40
     steps:
       - name: Check out the code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
@@ -89,7 +92,7 @@ jobs:
           echo "Both bundles are complete."
 
       - name: Keep the app
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: LiveMac-${{ runner.arch }}
           path: dist/LiveMac.app

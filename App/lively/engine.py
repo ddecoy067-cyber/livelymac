@@ -87,12 +87,12 @@ class WallpaperEngine:
         """Show an item.  Returns False when it cannot be shown."""
         if self.active and self.active[0].id == item.id and self.session is not None:
             self.active = (item, options)
-            self.layout_if_needed(options.get("span"))
             self.session.set_muted(options["muted"])
             self.session.set_fit(options["fit"])
             self.apply_pause()
-            for window in self.windows.values():
-                window.setIgnoresMouseEvents_(bool(options["clickThrough"]))
+            # A second click must show the wallpaper again when its window is
+            # lost, so build the windows here and not only on a span change.
+            self.layout()
             return True
 
         try:
@@ -103,7 +103,7 @@ class WallpaperEngine:
         if session is None:
             # Keep the old wallpaper: a black screen tells the user nothing.
             self.report_error(
-                f'Could not show "{item.name}". Check that the file is still there.'
+                f'Could not show "{item.name}". Check the address or the file.'
             )
             return False
 
@@ -126,12 +126,6 @@ class WallpaperEngine:
         self.teardown()
 
     # ---------------------------------------------------------- windows
-    def layout_if_needed(self, span) -> None:
-        """Rebuild the windows when the user turns spanning on or off."""
-        if bool(span) != self.span:
-            self.span = bool(span)
-            self.layout()
-
     def layout(self) -> None:
         if not self.session or not self.active:
             return
@@ -161,6 +155,10 @@ class WallpaperEngine:
 
         for key in [key for key in self.windows if key not in alive]:
             window = self.windows.pop(key)
+            view = window.contentView()
+            if view is not None:
+                # Stop the surface too, or a video keeps playing with no window.
+                self.session.forget_surface(view)
             window.orderOut_(None)
             window.setContentView_(None)
             window.close()

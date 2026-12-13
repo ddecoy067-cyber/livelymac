@@ -208,7 +208,7 @@ class LibraryUI:
         elif command == "activate":
             item = self.find(body.get("id"))
             if item and not self.store.activate(item):
-                self.toast(f'Could not show "{item.name}". Check that the file is still there.')
+                self.toast(f'Could not show "{item.name}". Check the address or the file.')
             self.send_state()
         elif command == "remove":
             item = self.find(body.get("id"))
