@@ -224,6 +224,7 @@ class Part:
     points: list[tuple[int, int]]
     grid: list[float] = field(default_factory=list)
     holes: int = 0
+    baseline: int = 0          # lowest pixel of this letter's line in its picture
 
     @property
     def width(self) -> int:
@@ -440,9 +441,8 @@ def learn(picture: Picture, text: str) -> tuple[dict[str, Part], float]:
     known = {}
     for part, char in zip(ordered, letters):
         known.setdefault(char, part)
-    baseline = max(part.y1 for part in ordered)
     tallest = max(part.height for part in ordered)
-    return known, tallest or baseline
+    return known, tallest
 
 
 # -------------------------------------------------------------------- tracing
@@ -483,14 +483,18 @@ def rectangles(part: Part) -> list[tuple[int, int, int, int]]:
     return boxes
 
 
-def outline(part: Part, scale: float, baseline: int, side: int) -> list[list[tuple[int, int]]]:
-    """Turn the pixels into contours on the baseline, y up, in font units."""
+def outline(part: Part, scale: float, side: int) -> list[list[tuple[int, int]]]:
+    """Turn the pixels into contours on the baseline, y up, in font units.
+
+    Neighbouring rectangles grow by one unit, so that their edges overlap.
+    Two edges that only touch leave a thin light line in some renderers.
+    """
     contours = []
     for x0, y0, x1, y1 in rectangles(part):
-        left = round(side + (x0 - part.x0) * scale)
-        right = round(side + (x1 - part.x0) * scale)
-        bottom = round((baseline - y1) * scale)
-        top = round((baseline - y0) * scale)
+        left = round(side + (x0 - part.x0) * scale) - 1
+        right = round(side + (x1 - part.x0) * scale) + 1
+        bottom = round((part.baseline - y1) * scale) - 1
+        top = round((part.baseline - y0) * scale) + 1
         if right <= left or top <= bottom:
             continue
         contours.append([(left, bottom), (right, bottom), (right, top), (left, top)])
@@ -498,7 +502,7 @@ def outline(part: Part, scale: float, baseline: int, side: int) -> list[list[tup
 
 
 # ---------------------------------------------------------------------- font
-def build_font(letters: dict[str, Part], family: str, scale: float, baseline: int,
+def build_font(letters: dict[str, Part], family: str, scale: float,
                ascender: int, descender: int, x_height: int, sources: dict[str, str]
                ) -> tuple[bytes, dict]:
     upem = 1000
@@ -517,7 +521,7 @@ def build_font(letters: dict[str, Part], family: str, scale: float, baseline: in
             used.append(char)
             continue
         part = letters[char]
-        contours = outline(part, scale, baseline, side)
+        contours = outline(part, scale, side)
         if not contours:
             continue
         glyphs.append(contours)
@@ -705,15 +709,15 @@ def main() -> int:
 
     known: dict[str, Part] = {}
     scale = 1.0
-    baseline = 0
-    # baseline: the lowest pixel of the learned letters in the sample picture
     if args.sample:
         if not args.text:
             parser.error("--text is needed with --sample")
         sample = shrink(load_image(args.sample), args.max_side)
         known, tallest = learn(sample, args.text)
         scale = 700.0 / max(tallest, 1)
-        baseline = max(part.y1 for part in known.values())
+        base = max(part.y1 for part in known.values())
+        for part in known.values():
+            part.baseline = base
         print("sample  %s: %d letters learned" % (args.sample.name, len(known)))
     elif not pictures:
         parser.error("give --sample, or --images, or --site")
@@ -728,6 +732,11 @@ def main() -> int:
             lines = text_lines(parts, picture)
             rows = []
             for line in lines:
+                # Each line sets its own baseline, so the letters of one line
+                # sit on the same line in the new font.
+                base = max(part.y1 for part in line)
+                for part in line:
+                    part.baseline = base
                 for part in line:
                     best, score = None, 9.0
                     for char, sample in known.items():
@@ -753,7 +762,7 @@ def main() -> int:
     letters = {char: part for char, (_score, part) in per_letter.items()}
     x_parts = [part.height for char, part in letters.items() if char.islower()]
     x_height = round(median(x_parts) * scale) if x_parts else 480
-    data, info = build_font(letters, args.family, scale, baseline, 780, -220,
+    data, info = build_font(letters, args.family, scale, 780, -220,
                             min(x_height, 560), sources)
     args.out.mkdir(parents=True, exist_ok=True)
     name = re.sub(r"\W+", "", args.family) + "-Regular.ttf"

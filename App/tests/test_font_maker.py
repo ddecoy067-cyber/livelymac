@@ -101,6 +101,15 @@ class ShapeTest(unittest.TestCase):
         part = font_maker.Part(0, 0, 2, 2, points)
         self.assertEqual(len(font_maker.rectangles(part)), 4)
 
+    def test_outline_sits_on_its_own_baseline(self):
+        block = font_maker.Part(0, 90, 5, 107, [(x, y) for y in range(90, 108) for x in range(6)])
+        block.baseline = 107
+        contours = font_maker.outline(block, 20.0, 60)
+        self.assertEqual(len(contours), 1)
+        corners = contours[0]
+        self.assertEqual(min(y for _x, y in corners), -1)      # one unit past the line
+        self.assertEqual(max(y for _x, y in corners), 341)     # 17 rows of 20 units
+
     def test_learn_pairs_letters_with_shapes(self):
         known, tallest = font_maker.learn(line_of("AB"), "AB")
         self.assertEqual(sorted(known), ["A", "B"])
@@ -120,10 +129,12 @@ class FontTest(unittest.TestCase):
     def test_font_holds_the_letters_it_found(self):
         sample = line_of("ABC")
         known, tallest = font_maker.learn(sample, "ABC")
-        scale = 700.0 / tallest
-        baseline = max(part.y1 for part in known.values())
-        data, info = font_maker.build_font(known, "Test Traced", scale, baseline,
-                                           780, -220, 470, {char: "sample.png" for char in known})
+        base = max(part.y1 for part in known.values())
+        for part in known.values():
+            part.baseline = base
+        data, info = font_maker.build_font(known, "Test Traced", 700.0 / tallest,
+                                           780, -220, 470,
+                                           {char: "sample.png" for char in known})
         self.assertTrue(data.startswith(b"\x00\x01\x00\x00"))
         font = Font(data)
         self.assertEqual(font.family, "Test Traced")
@@ -134,7 +145,7 @@ class FontTest(unittest.TestCase):
 
     def test_font_names_its_sources(self):
         known, tallest = font_maker.learn(line_of("A"), "A")
-        data, _info = font_maker.build_font(known, "One Letter", 700.0 / tallest, 0,
+        data, _info = font_maker.build_font(known, "One Letter", 700.0 / tallest,
                                             780, -220, 470, {"A": "wallpaper.jpg"})
         names = Font(data).tables["name"].decode("utf-16-be", "replace")
         self.assertIn("wallpaper.jpg", names)
