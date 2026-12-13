@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LiveMac</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="titles">
+    <h1>LiveMac</h1>
+    <p id="now">No wallpaper selected</p>
+    <p class="intro">Choose a wallpaper. It shows on every screen, behind the desktop icons.</p>
+  </div>
+  <div class="head-actions">
+    <button id="pause" class="pill" title="Pause or resume the wallpaper">Pause</button>
+    <button id="next" class="pill" title="Show the next wallpaper">Next</button>
+  </div>
+</header>
+
+<main>
+  <section>
+    <div class="section-head">
+      <h2>Wallpaper Libraries</h2>
+      <p>Open a catalogue, download a pack, then install it here.</p>
+    </div>
+    <div id="catalogues" class="grid catalogues"></div>
+    <div class="row">
+      <button id="installPack">Install Downloaded Pack…</button>
+      <button id="installFolder">Import Wallpaper Engine Folder…</button>
+      <button id="installSaver">Install Screen Saver…</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <h2>Presets</h2>
+      <p>Lightweight scenes drawn on the GPU. No files needed.</p>
+    </div>
+    <div id="presets" class="grid"></div>
+  </section>
+
+  <section id="mine-section">
+    <div class="head-row">
+      <div class="section-head">
+        <h2>My Wallpapers</h2>
+        <p>Video, GIF, image and web wallpapers that you added.</p>
+      </div>
+      <div id="mine-tools" class="tools" hidden>
+        <input id="search" type="search" placeholder="Search" aria-label="Search my wallpapers" spellcheck="false">
+        <select id="sort" aria-label="Sort my wallpapers">
+          <option value="added">Added</option>
+          <option value="name">Name</option>
+          <option value="kind">Kind</option>
+        </select>
+      </div>
+    </div>
+    <div id="mine" class="grid"></div>
+    <p id="no-match" class="note" hidden>No wallpaper matches your search.</p>
+    <div id="mine-empty" class="empty" hidden>
+      <p>Add an MP4, a GIF, a picture or a web page. It shows on every screen.</p>
+      <p class="hint">Video: mp4, mov, m4v, mpg, avi. Picture: png, jpg, gif, heic, webp, bmp, tiff.</p>
+      <p class="hint">Use Add File… or Add Web Page… at the bottom of the window.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="row">
+    <button id="addFile2">Add File…</button>
+    <button id="addWeb2">Add Web Page…</button>
+  </div>
+  <div class="row options">
+    <label><input type="checkbox" id="clickThrough"> Click-through</label>
+    <label><input type="checkbox" id="muteVideo"> Mute videos</label>
+    <label>Scaling
+      <select id="fit"></select>
+    </label>
+    <label><input type="checkbox" id="launchAtLogin"> Launch at Login</label>
+    <label title="One wide wallpaper across every screen"><input type="checkbox" id="span"> Span across screens</label>
+    <label title="Pause while a game or an app is fullscreen"><input type="checkbox" id="pauseFullscreen"> Pause in fullscreen apps</label>
+  </div>
+</footer>
+
+<div id="dialog" class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" hidden>
+  <div class="dialog-box">
+    <h3 id="dialog-title">Add a web wallpaper</h3>
+    <p id="dialog-text">Paste a full https:// address. The page shows behind your desktop icons.</p>
+    <input id="dialog-input" type="url" placeholder="https://example.com" spellcheck="false">
+    <p id="dialog-error" class="error" hidden></p>
+    <div class="row end">
+      <button id="dialog-cancel" class="quiet">Cancel</button>
+      <button id="dialog-ok">Add</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden>
+  <span id="toast-text"></span>
+  <button id="toast-close" class="toast-close" title="Close this message" aria-label="Close this message">×</button>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+.build/
+dist/
+build/
+.venv/
+.DS_Store
+*.xcodeproj
+Tools/out/
+Tools/.cache/
+review/
+__pycache__/
