@@ -103,12 +103,12 @@ class ShapeTest(unittest.TestCase):
 
     def test_outline_sits_on_its_own_baseline(self):
         block = font_maker.Part(0, 90, 5, 107, [(x, y) for y in range(90, 108) for x in range(6)])
-        block.baseline = 107
+        block.baseline = 108            # the edge below the last row of pixels
         contours = font_maker.outline(block, 20.0, 60)
         self.assertEqual(len(contours), 1)
         corners = contours[0]
-        self.assertEqual(min(y for _x, y in corners), -1)      # one unit past the line
-        self.assertEqual(max(y for _x, y in corners), 341)     # 17 rows of 20 units
+        self.assertEqual(min(y for _x, y in corners), -1)      # one unit of overlap
+        self.assertEqual(max(y for _x, y in corners), 361)     # 18 rows of 20 units
 
     def test_learn_pairs_letters_with_shapes(self):
         known, tallest = font_maker.learn(line_of("AB"), "AB")
@@ -129,7 +129,7 @@ class FontTest(unittest.TestCase):
     def test_font_holds_the_letters_it_found(self):
         sample = line_of("ABC")
         known, tallest = font_maker.learn(sample, "ABC")
-        base = max(part.y1 for part in known.values())
+        base = max(part.y1 for part in known.values()) + 1
         for part in known.values():
             part.baseline = base
         data, info = font_maker.build_font(known, "Test Traced", 700.0 / tallest,
@@ -142,6 +142,14 @@ class FontTest(unittest.TestCase):
             self.assertIn(ord(char), font.cmap)
         self.assertIn(0x20, font.cmap)
         self.assertEqual(info["characters"], " ABC")
+
+    def test_missing_letters_get_an_empty_box(self):
+        known, tallest = font_maker.learn(line_of("A"), "A")
+        known["A"].baseline = max(part.y1 for part in known.values()) + 1
+        data, info = font_maker.build_font(known, "Box Test", 700.0 / tallest,
+                                           780, -220, 470, {"A": "a.png"})
+        self.assertEqual(info["glyphs"], 3)          # .notdef, space, A
+        self.assertEqual(Font(data).advance("X"), None)
 
     def test_font_names_its_sources(self):
         known, tallest = font_maker.learn(line_of("A"), "A")
