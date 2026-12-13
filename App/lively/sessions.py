@@ -79,7 +79,7 @@ PAUSE_WATCH_JS = (
     " if (!window.__liveMacPauseWatch) { window.__liveMacPauseWatch = true;"
     " document.addEventListener('play', function (event) {"
     " if (window.__liveMacPaused && event.target && event.target.pause) {"
-    " event.target.pause(); } }, true); }"
+    " event.target.dataset.livelyPaused = '1'; event.target.pause(); } }, true); }"
 )
 PAUSE_WATCH_OFF_JS = "window.__liveMacPaused = false;"
 MUTE_WATCH_JS = (

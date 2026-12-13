@@ -226,6 +226,10 @@ Four more checks keep the page and the Python side in step: every page id that
 a handler in `ui.py`, every setting name is in `store.SETTING_NAMES`, and both
 sides use the same message handler name.
 
+The screen saver installer is tested on a temporary home folder: install,
+update, a foreign saver that must not be overwritten, and a missing saver
+bundle.
+
 ## Testing on Linux
 
 The desktop windows and the screen saver need macOS. The logic, the page checks
