@@ -113,9 +113,19 @@ if [ "$SKIP_VENV" != "--skip-venv" ]; then
     echo "== Python packages =="
     python3 -m venv --copies "$APP/Contents/Resources/venv"
     "$APP/Contents/Resources/venv/bin/pip" install --quiet --upgrade pip
-    # Wheels only: a source package runs its own build code.
-    "$APP/Contents/Resources/venv/bin/pip" install --quiet --only-binary :all: \
-        -r "$ROOT/requirements.txt"
+    # Wheels only: a source package runs its own build code.  On Python 3.12
+    # the wheel hashes are checked too, so a changed file is refused.
+    HASHED="$ROOT/requirements-macos-py312.txt"
+    VENV_PY="$APP/Contents/Resources/venv/bin/python3"
+    if [ -f "$HASHED" ] \
+        && [ "$("$VENV_PY" -c 'import sys; print("%d%d" % sys.version_info[:2])')" = "312" ]; then
+        echo "   (wheels checked against requirements-macos-py312.txt)"
+        "$APP/Contents/Resources/venv/bin/pip" install --quiet --only-binary :all: \
+            --require-hashes -r "$HASHED"
+    else
+        "$APP/Contents/Resources/venv/bin/pip" install --quiet --only-binary :all: \
+            -r "$ROOT/requirements.txt"
+    fi
 fi
 
 echo "== sign =="
