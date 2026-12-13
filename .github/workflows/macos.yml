@@ -1,0 +1,96 @@
+# Build LiveMac on a macOS runner.  The app and the screen saver need macOS,
+# so this workflow is the only place that checks the real build.
+#
+# GitHub retired the macos-14 image in November 2026.  macos-latest is the
+# current image, which is Apple Silicon.  The app it makes runs there.
+
+name: macOS build
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the app and the screen saver
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Show the tools
+        run: |
+          sw_vers
+          uname -m
+          python3 --version
+          xcrun clang --version | head -n 1
+          node --version
+
+      - name: Run the checks that need no window
+        run: bash Scripts/test.sh
+
+      - name: Build the app and the screen saver
+        run: bash Scripts/build.sh
+
+      - name: Check the bundles
+        run: |
+          set -euo pipefail
+
+          APP=dist/LiveMac.app
+          SAVER="$APP/Contents/Resources/LiveMac.saver"
+          APP_PLIST="$APP/Contents/Info.plist"
+          SAVER_PLIST="$SAVER/Contents/Info.plist"
+
+          echo "== the app =="
+          plutil -lint "$APP_PLIST"
+          test -x "$APP/Contents/MacOS/LiveMac"
+          test -x "$APP/Contents/Resources/venv/bin/python3"
+          test -s "$APP/Contents/Resources/LiveMac.icns"
+          test -s "$APP/Contents/Resources/ui/index.html"
+          test -s "$APP/Contents/Resources/ui/app.js"
+          test "$(plutil -extract CFBundleIdentifier raw "$APP_PLIST")" = "com.livelymac.app"
+          test "$(plutil -extract CFBundleExecutable raw "$APP_PLIST")" = "LiveMac"
+          test "$(plutil -extract CFBundleIconFile raw "$APP_PLIST")" = "LiveMac.icns"
+
+          echo "== the screen saver =="
+          plutil -lint "$SAVER_PLIST"
+          test -x "$SAVER/Contents/MacOS/LivelySaver"
+          test "$(plutil -extract CFBundleIdentifier raw "$SAVER_PLIST")" = "com.livelymac.saver"
+          test "$(plutil -extract CFBundleExecutable raw "$SAVER_PLIST")" = "LivelySaver"
+          test "$(plutil -extract NSPrincipalClass raw "$SAVER_PLIST")" = "LivelySaverView"
+          nm -g "$SAVER/Contents/MacOS/LivelySaver" | grep -q "LivelySaverView"
+          codesign --verify --strict "$SAVER"
+          echo "screen saver classes:"
+          nm -g "$SAVER/Contents/MacOS/LivelySaver" | grep "OBJC_CLASS" || true
+
+          echo "== the Python inside the app =="
+          (
+            cd "$APP/Contents/Resources"
+            venv/bin/python3 -c "import objc, AppKit, Quartz, AVFoundation, WebKit, ServiceManagement"
+            venv/bin/python3 -c "import lively.models, lively.store, lively.library, lively.presets"
+            venv/bin/python3 -c "import lively.sessions, lively.login, lively.lockscreen, lively.engine, lively.ui, lively.main"
+          )
+
+          echo "Both bundles are complete."
+
+      - name: Keep the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiveMac-${{ runner.arch }}
+          path: dist/LiveMac.app
+          if-no-files-found: error
