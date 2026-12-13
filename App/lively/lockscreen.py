@@ -81,17 +81,23 @@ def install(support_dir: str) -> str | None:
         return "The screen saver is not inside this app. Run Scripts/build.sh again."
 
     target = saver_folder()
+    # Copy next to the target first.  A copy that fails leaves no half saver
+    # behind, so the next try is not refused.
+    temp = target + ".tmp"
     try:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         if os.path.islink(target):
             return "A different screen saver already uses this name."
-        if os.path.exists(target):
+        if os.path.exists(target) and _identifier(target) != SAVER_ID:
             # Remove only our own saver, never another app's.
-            if _identifier(target) != SAVER_ID:
-                return "A different screen saver already uses this name."
+            return "A different screen saver already uses this name."
+        shutil.rmtree(temp, ignore_errors=True)
+        shutil.copytree(source, temp, symlinks=True)
+        if os.path.exists(target):
             shutil.rmtree(target)
-        shutil.copytree(source, target, symlinks=True)
+        os.replace(temp, target)
     except OSError as error:
+        shutil.rmtree(temp, ignore_errors=True)
         return f"Could not copy the saver: {error}"
 
     try:

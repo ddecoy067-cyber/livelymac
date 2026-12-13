@@ -1,6 +1,6 @@
 #!/bin/bash
-# Run every check that works on Linux, macOS or Windows.
-# The desktop windows and the screen saver still need macOS.
+# Run every check that works on Linux or macOS, with bash and Python 3.
+# The desktop windows and the screen saver bundle still need macOS.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
