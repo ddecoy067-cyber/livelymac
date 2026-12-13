@@ -146,8 +146,10 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
                 drift.duration = 30 + index * 6;
                 drift.repeatCount = HUGE_VALF;
                 drift.autoreverses = YES;
-                drift.fromValue = [NSValue valueWithCGPoint:blob.position];
-                drift.toValue = [NSValue valueWithCGPoint:CGPointMake(
+                // valueWithPoint: takes NSPoint, which is CGPoint on macOS.
+                // valueWithCGPoint: is an iOS API and this SDK rejects it.
+                drift.fromValue = [NSValue valueWithPoint:blob.position];
+                drift.toValue = [NSValue valueWithPoint:CGPointMake(
                     blob.position.x + size.width * 0.10,
                     blob.position.y + size.height * 0.08)];
                 [blob addAnimation:drift forKey:@"drift"];
