@@ -89,8 +89,11 @@ class Bridge(NSObject):
         url = request.URL() if request is not None else None
         decision_handler(1 if self._ui.allow_navigation(url) else 0)
 
-    def webView_webContentProcessDidTerminate_(self, web_view):
+    def webView_webContentProcessDidTerminate_(self, web_view, _extra=None):
         # A crashed page would leave an empty window.  Load it again.
+        # PyObjC reads this selector as "webView:webContentProcessDidTerminate:"
+        # and asks for two arguments.  The system sends one, so the last one is
+        # optional.
         self._ui.reload_page()
 
 
