@@ -414,7 +414,7 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
                      queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
         AVPlayer *strongPlayer = weakSelf.player;
-        [strongPlayer seekToTime:kCMTimeZero];
+        [strongPlayer seekToTime:CMTimeMake(0, 1)];
         [strongPlayer play];
     }];
 

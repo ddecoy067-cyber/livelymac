@@ -90,6 +90,20 @@ open "dist/LiveMac.app"
 
 The script stops with a clear message on a machine that is not macOS.
 
+## Build on GitHub
+
+`.github/workflows/macos.yml` builds the app and the screen saver on a macOS
+runner. It runs on each push, on each pull request and on request. It does four
+things:
+
+1. Runs `Scripts/test.sh`.
+2. Runs `Scripts/build.sh`.
+3. Checks both bundles: the plists, the icon, the screen saver class, the
+   signature of the screen saver, and the Python packages inside the app.
+4. Keeps `LiveMac.app` as a workflow artifact.
+
+The runner is Apple Silicon, so the artifact is an Apple Silicon app.
+
 The build installs wheels only, from exact versions in `requirements.txt`, so a
 package cannot run its own build code.
 
@@ -280,6 +294,7 @@ App/lively/       the app (Python)
 App/ui/           index.html, app.js, style.css
 App/tests/        tests for the logic (no macOS needed)
 Assets/           the 1024 px logo
+.github/          the macOS build workflow
 Saver/            the screen saver (Objective-C)
 Scripts/build.sh  the build
 Scripts/test.sh   every check that needs no macOS
