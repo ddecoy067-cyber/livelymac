@@ -221,6 +221,27 @@ wallpaper, the span and fullscreen settings, the data folder, special files and
 a manifest that points into a dot folder. They do not need macOS, PyObjC or a
 display.
 
+Four more checks keep the page and the Python side in step: every page id that
+`app.js` looks up exists in `index.html`, every command that the page sends has
+a handler in `ui.py`, every setting name is in `store.SETTING_NAMES`, and both
+sides use the same message handler name.
+
+## Testing on Linux
+
+The desktop windows and the screen saver need macOS. The logic, the page checks
+and the tools run on Linux:
+
+```sh
+Scripts/test.sh
+```
+
+This compiles the Python files, runs the tests, checks the JavaScript with
+`node --check` when Node is installed, and checks the shell scripts. It works
+from any folder.
+
+On Linux, `python3 -m lively.main` stops with a clear message: LiveMac needs
+macOS 13 or later. It does not show a traceback.
+
 ## Command line tools
 
 `Tools/` holds four Python tools. They use the standard library only; WOFF2
@@ -257,5 +278,6 @@ App/tests/        tests for the logic (no macOS needed)
 Assets/           the 1024 px logo
 Saver/            the screen saver (Objective-C)
 Scripts/build.sh  the build
+Scripts/test.sh   every check that needs no macOS
 Tools/            the font and site tools
 ```

@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import sys
+
+# AppKit and PyObjC exist only on macOS.  Say so, do not show a traceback.
+if sys.platform != "darwin":
+    raise SystemExit("LiveMac needs macOS 13 or later. It cannot run on Linux or Windows.")
+
 import objc
 from AppKit import (
     NSApplication,
