@@ -306,9 +306,8 @@ def _install_pack(media: str, title: str | None, fallback_name: str | None,
     return WallpaperItem(name=name, kind=kind_for(installed), source=installed)
 
 
-def _install_folder(folder: str, fallback_name: str | None, support_dir: str,
-                    notes: list[str]) -> list[WallpaperItem]:
-    found: list[WallpaperItem] = []
+def _packs_in(folder: str) -> list[tuple[str, tuple[str | None, str], str]]:
+    """The packs in the folders directly under this folder."""
     children = []
     try:
         for entry in os.scandir(folder):
@@ -318,11 +317,32 @@ def _install_folder(folder: str, fallback_name: str | None, support_dir: str,
             if pack:
                 children.append((entry.path, pack, entry.name))
     except OSError:
-        children = []
+        return []
+    return children
 
+
+def _install_folder(folder: str, fallback_name: str | None, support_dir: str,
+                    notes: list[str]) -> list[WallpaperItem]:
+    found: list[WallpaperItem] = []
+    children = _packs_in(folder)
+    if not children:
+        # A .zip often holds one top folder, and the packs sit inside it.
+        # Look one level deeper before the folder is treated as one pack.
+        try:
+            for entry in os.scandir(folder):
+                if entry.name.startswith(".") or not entry.is_dir(follow_symlinks=False):
+                    continue
+                children.extend(_packs_in(entry.path))
+        except OSError:
+            pass
+
+    # One pack in a .zip takes the name of the zip file, not the name of the
+    # folder inside it.  A folder of several packs keeps the child names.
+    fallback = fallback_name if len(children) == 1 else None
     for path, (title, media), child_name in children:
         try:
-            found.append(_install_pack(media, title, child_name, support_dir, path))
+            found.append(_install_pack(media, title, fallback or child_name,
+                                       support_dir, path))
         except ImportError_ as error:
             notes.append(f"{child_name}: {error}")
         except OSError as error:

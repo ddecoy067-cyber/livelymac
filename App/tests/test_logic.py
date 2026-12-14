@@ -58,7 +58,8 @@ class StoreTests(unittest.TestCase):
         for bad in ("file:///etc/passwd", "javascript:alert(1)", "example.com",
                     "https://", "http://example.com", "https://localhost:8080/",
                     "https://127.0.0.1/", "https://[::1]/", "https://router.local/",
-                    "https://192.168.1.1/"):
+                    "https://192.168.1.1/", "https://example.com:99999/",
+                    "https://example.com:0/", "https://example.com:abc/"):
             self.assertIsNotNone(self.store.add_web_wallpaper(bad), bad)
         self.assertIsNone(self.store.add_web_wallpaper("https://example.com/wall"))
         self.assertEqual(self.store.active_item.kind, "web")
@@ -198,6 +199,39 @@ class ImporterTests(unittest.TestCase):
         items, notes = library.import_contents([path], self.support)
         self.assertEqual(items, [])
         self.assertIn("4 GB", notes[0])
+
+
+class PackNameTests(unittest.TestCase):
+    """A pack must get a name the user can read."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.support = os.path.join(self.dir.name, "support")
+        os.makedirs(self.support)
+
+    def test_one_pack_in_a_zip_takes_the_zip_name(self):
+        path = os.path.join(self.dir.name, "Sea Wallpaper.zip")
+        with zipfile.ZipFile(path, "w") as archive:
+            # No manifest, and the folder inside has a dull name.
+            archive.writestr("pack/clip.mp4", b"video")
+        items, notes = library.import_contents([path], self.support)
+        self.assertEqual(notes, [])
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].name, "Sea Wallpaper")
+
+    def test_two_packs_in_a_zip_keep_their_folder_names(self):
+        path = os.path.join(self.dir.name, "Two.zip")
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("pack/Sun/project.json",
+                             b'{"title": "Sun", "file": "sun.mp4"}')
+            archive.writestr("pack/Sun/sun.mp4", b"video")
+            archive.writestr("pack/Moon/project.json",
+                             b'{"title": "Moon", "file": "moon.mp4"}')
+            archive.writestr("pack/Moon/moon.mp4", b"video")
+        items, notes = library.import_contents([path], self.support)
+        self.assertEqual(notes, [])
+        self.assertEqual(sorted(row.name for row in items), ["Moon", "Sun"])
 
 
 class CatalogueTests(unittest.TestCase):

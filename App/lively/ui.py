@@ -268,6 +268,10 @@ class LibraryUI:
         self.send_state()
 
     def import_pack(self, mode: str = "both") -> None:
+        # Ask first: the user must not pick files that this run cannot copy.
+        if self.importing:
+            self.toast("An install is already running. Wait for it to finish.")
+            return
         panel = NSOpenPanel.openPanel()
         panel.setAllowsMultipleSelection_(True)
         panel.setCanChooseFiles_(mode != "folders")
@@ -280,9 +284,6 @@ class LibraryUI:
         if panel.runModal() != 1:
             return
 
-        if self.importing:
-            self.toast("An install is already running. Wait for it to finish.")
-            return
         paths = [str(url.path()) for url in panel.URLs()]
         if not paths:
             return
@@ -304,15 +305,19 @@ class LibraryUI:
     def _finish_import(self, items, notes) -> None:
         """Runs on the main thread: the store and the page belong to it."""
         self.importing = False
+        count = len(items)
+        done = f"Installed {count} wallpaper{'' if count == 1 else 's'}."
         if items:
             self.store.add_imported(items)
-        if notes:
+        if notes and items:
+            # Say what worked and what did not, in one message.
+            self.toast(done + "\n\n" + "\n\n".join(notes))
+        elif notes:
             self.toast("\n\n".join(notes))
         elif not items:
             self.toast("No wallpaper was found. Choose a Lively .zip or a project folder.")
         else:
-            count = len(items)
-            self.toast(f"Installed {count} wallpaper{'' if count == 1 else 's'}.")
+            self.toast(done)
         self.send_state()
 
     def install_saver(self) -> None:
@@ -373,7 +378,8 @@ class LibraryUI:
         self._pump_thumbs()
 
     def _pump_thumbs(self) -> None:
-        """One message holds 8 previews.  Ask again while previews remain."""
+        """One message holds THUMBS_PER_MESSAGE previews.  Ask again while
+        previews remain."""
         if self._pump_scheduled:
             return
         for item in self.store.items:
