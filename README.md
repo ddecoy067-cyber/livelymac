@@ -300,14 +300,13 @@ first bytes of the file.
 `--site` reads a page and saves the pictures it links to. Some sites, such as
 `www.wallpaperengine.space`, sit behind a bot check and answer 429 ("Vercel
 Security Checkpoint"). The tool waits and tries three times. Then it tries a
-real browser, when Playwright is installed:
+real browser. It uses [ego lite](https://github.com/citrolabs/ego-lite), which
+passes the check and keeps your logins:
 
-```sh
-python3 -m pip install playwright
-python3 -m playwright install chromium
-```
+1. Download ego lite for macOS or Windows from that page.
+2. Open the app once. It adds the `ego-browser` command to your `PATH`.
 
-Without Playwright, save the page in your browser (File > Save As, HTML only)
+Without ego lite, save the page in your browser (File > Save As, HTML only)
 and give the saved copy. The address still says where the page came from, so
 the relative links work:
 
