@@ -784,31 +784,41 @@ def read_page(url: str, attempts: int = 3) -> str:
     raise PictureError("could not read the page: %s" % problem)
 
 
-def browser_page(url: str) -> str | None:
-    """Read the page in a real browser, which passes a bot check.
+EGO_BROWSER = "ego-browser"
 
-    Playwright is optional.  Without it the tool says how to add it.
+
+def browser_page(url: str) -> str | None:
+    """Read the page in ego lite, a browser that passes a bot check.
+
+    ego lite is a separate app: https://github.com/citrolabs/ego-lite
+    Without it the tool says how to add it.
     """
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
+    command = shutil.which(EGO_BROWSER)
+    if command is None:
         return None
+    # The browser runs this script.  It opens the page, reads the document,
+    # prints it, and closes the task space it made.
+    script = (
+        "const task = await taskSpace(%s);\n"
+        "const page = task.page('p1');\n"
+        "await page.goto(%s);\n"
+        "const html = await page.evaluate("
+        "() => document.documentElement.outerHTML);\n"
+        "console.log(html);\n"
+        "await task.finish({ keep: [] });\n"
+    ) % (json.dumps("Read a page for the font tool"), json.dumps(url))
     try:
-        with sync_playwright() as engine:
-            browser = engine.chromium.launch()
-            page = browser.new_page(user_agent=BROWSER_UA)
-            page.goto(url, wait_until="domcontentloaded", timeout=60000)
-            # The checkpoint runs its own script, then loads the page.
-            for _ in range(20):
-                if "security checkpoint" not in page.title().lower():
-                    break
-                page.wait_for_timeout(1000)
-            html = page.content()
-            browser.close()
-            return html
-    except Exception as error:
+        done = subprocess.run([command, "nodejs"], input=script, text=True,
+                              capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as error:
         print("browser skipped: %s" % error, file=sys.stderr)
         return None
+    html = done.stdout.strip()
+    if done.returncode != 0 or not html:
+        print("browser skipped: %s" % (done.stderr.strip() or "no page"),
+              file=sys.stderr)
+        return None
+    return html
 
 
 def page_html(url: str, saved: Path | None = None) -> str:
@@ -824,9 +834,9 @@ def page_html(url: str, saved: Path | None = None) -> str:
         raise PictureError(
             "%s\n%s is behind a bot check (HTTP 429, Vercel Security Checkpoint).\n"
             "Two ways past it:\n"
-            "  1. Add a browser for the tool:\n"
-            "     python3 -m pip install playwright\n"
-            "     python3 -m playwright install chromium\n"
+            "  1. Add the ego lite browser, which passes the check:\n"
+            "     download it from https://github.com/citrolabs/ego-lite\n"
+            "     (macOS and Windows), then open the app once.\n"
             "     Then run the same command again.\n"
             "  2. Save the page in your browser (File > Save As, HTML only),\n"
             "     then add: --page saved.html"

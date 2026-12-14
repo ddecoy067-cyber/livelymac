@@ -1,11 +1,11 @@
 """Tests for Tools/font_maker.py: pictures in, a font out."""
 
 import http.server
+import os
 import struct
 import sys
 import tempfile
 import threading
-import types
 import unittest
 import zlib
 from pathlib import Path
@@ -276,51 +276,65 @@ class PageReaderTest(unittest.TestCase):
         self.assertGreater(found[0][1].width, 10)
 
 
-def fake_playwright(html: str = "", fail: Exception | None = None):
-    """A stand-in for the playwright package, so the browser test needs no
-    browser.  `fail` makes the launch fail, as it does without Chromium."""
-    engine = mock.MagicMock()
-    engine.__enter__.return_value = engine       # `with sync_playwright() as engine`
-    page = engine.chromium.launch.return_value.new_page.return_value
-    page.title.return_value = "Wallpapers"     # not the bot check
-    page.content.return_value = html
-    if fail is not None:
-        engine.chromium.launch.side_effect = fail
-    sync_api = types.ModuleType("playwright.sync_api")
-    sync_api.sync_playwright = mock.MagicMock(return_value=engine)
-    package = types.ModuleType("playwright")
-    package.sync_api = sync_api
-    return {"playwright": package, "playwright.sync_api": sync_api}, page
+def fake_ego_browser(folder: Path, print_text: str = '<img src="/shot">',
+                     fail: bool = False) -> tuple[Path, Path]:
+    """Write a stand-in for the ego-browser command, so the test needs no
+    browser.  It saves the script it gets, then prints the page."""
+    binary = folder / "ego-browser"
+    log = folder / "script.txt"
+    binary.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os, sys\n"
+        "open(os.environ['FAKE_EGO_LOG'], 'w').write(sys.stdin.read())\n"
+        + ("sys.exit('ego lite is not running')\n" if fail
+           else "print(%r)\n" % print_text),
+        encoding="utf-8")
+    binary.chmod(0o755)
+    return binary, log
 
 
 class BrowserFallbackTest(unittest.TestCase):
-    """When the plain read fails, the tool tries a browser.  It must say how to
-    fix the problem when there is no browser."""
+    """When the plain read fails, the tool tries the ego lite browser.  It must
+    say how to fix the problem when there is no browser."""
 
     def test_a_busy_page_is_read_in_the_browser(self):
         page_text = '<img src="/shot">'
-        with Server({"/page": [(429, b"")]}) as site:
-            modules, page = fake_playwright(page_text)
-            with mock.patch.dict(sys.modules, modules):
-                with mock.patch("font_maker.time.sleep"):
-                    html = font_maker.page_html(site.url + "/page")
-        self.assertEqual(html, page_text)
-        self.assertEqual(len(site.paths), 3)          # the plain read still gave up
-        page.goto.assert_called_once()
-        self.assertTrue(page.goto.call_args[0][0].endswith("/page"))
+        with tempfile.TemporaryDirectory() as folder:
+            binary, log = fake_ego_browser(Path(folder))
+            path = str(binary.parent) + os.pathsep + os.environ.get("PATH", "")
+            with Server({"/page": [(429, b"")]}) as site:
+                with mock.patch.dict(os.environ,
+                                     {"PATH": path, "FAKE_EGO_LOG": str(log)}):
+                    with mock.patch("font_maker.time.sleep"):
+                        html = font_maker.page_html(site.url + "/page")
+                self.assertEqual(len(site.paths), 3)  # the plain read gave up
+                self.assertEqual(html, page_text)
+            script = log.read_text(encoding="utf-8")
+        self.assertIn(site.url + "/page", script)     # it opened that page
 
     def test_a_missing_browser_says_how_to_add_one(self):
-        with Server({"/page": [(429, b"")]}) as site:
-            modules, _ = fake_playwright(
-                fail=RuntimeError("Executable doesn't exist"))
-            with mock.patch.dict(sys.modules, modules):
-                with mock.patch("font_maker.time.sleep"):
-                    with self.assertRaises(font_maker.PictureError) as caught:
-                        font_maker.page_html(site.url + "/page")
+        with tempfile.TemporaryDirectory() as folder:
+            with Server({"/page": [(429, b"")]}) as site:
+                # An empty PATH has no ego-browser command.
+                with mock.patch.dict(os.environ, {"PATH": folder}):
+                    with mock.patch("font_maker.time.sleep"):
+                        with self.assertRaises(font_maker.PictureError) as caught:
+                            font_maker.page_html(site.url + "/page")
         message = str(caught.exception)
-        self.assertIn("python3 -m pip install playwright", message)
-        self.assertIn("python3 -m playwright install chromium", message)
+        self.assertIn("https://github.com/citrolabs/ego-lite", message)
         self.assertIn("--page saved.html", message)
+
+    def test_a_browser_that_stops_says_how_to_fix_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            binary, log = fake_ego_browser(Path(folder), fail=True)
+            path = str(binary.parent) + os.pathsep + os.environ.get("PATH", "")
+            with Server({"/page": [(429, b"")]}) as site:
+                with mock.patch.dict(os.environ,
+                                     {"PATH": path, "FAKE_EGO_LOG": str(log)}):
+                    with mock.patch("font_maker.time.sleep"):
+                        with self.assertRaises(font_maker.PictureError) as caught:
+                            font_maker.page_html(site.url + "/page")
+        self.assertIn("https://github.com/citrolabs/ego-lite", str(caught.exception))
 
 
 class SiteTest(unittest.TestCase):
