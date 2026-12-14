@@ -437,10 +437,21 @@ class LivelyParityTests(unittest.TestCase):
     def test_an_import_that_cannot_be_shown_is_not_kept(self):
         self.store.on_apply = lambda item, options: False
         before = [row.id for row in self.store.items]
-        self.store.add_imported([
+        kept = self.store.add_imported([
             WallpaperItem(name="bad", kind="video", source="/nope.mp4")
         ])
         self.assertEqual([row.id for row in self.store.items], before)
+        # The message to the user must not count the dropped item.
+        self.assertEqual(kept, 0)
+
+    def test_the_count_is_the_items_that_stay(self):
+        self.store.on_apply = lambda item, options: True
+        kept = self.store.add_imported([
+            WallpaperItem(name="one", kind="video", source="/tmp/one.mp4"),
+            WallpaperItem(name="two", kind="video", source="/tmp/two.mp4"),
+        ])
+        self.assertEqual(kept, 2)
+        self.assertEqual(self.store.active_item.name, "one")
 
 
 if __name__ == "__main__":
