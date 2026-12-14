@@ -452,7 +452,9 @@ class LibraryUI:
     def prune_thumbs(self) -> None:
         """Forget previews of files that left the library, so memory stays small."""
         live = {key for item in self.store.items if (key := self.thumb_key(item))}
-        if len(self.thumbnails) > len(live):
+        # Drop every stale key, not only when the count went down: one item can
+        # leave while another joins, and the count stays the same.
+        if any(key not in live for key in self.thumbnails):
             self.thumbnails = {
                 key: value for key, value in self.thumbnails.items() if key in live
             }

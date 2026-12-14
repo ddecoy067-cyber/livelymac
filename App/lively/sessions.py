@@ -41,6 +41,7 @@ from WebKit import (
     WKUserScriptInjectionTimeAtDocumentEnd,
 )
 
+from . import library
 from .models import public_host
 
 GRAVITY = {
@@ -394,7 +395,9 @@ class WebSession(WallpaperSession):
             view.loadRequest_(NSURLRequest.requestWithURL_(NSURL.URLWithString_(self.source)))
         else:
             url = NSURL.fileURLWithPath_(self.source)
-            view.loadFileURL_allowingReadAccessToURL_(url, url.URLByDeletingLastPathComponent())
+            # A page in a pack subfolder needs the files at the pack root.
+            root = NSURL.fileURLWithPath_(library.read_root(self.source))
+            view.loadFileURL_allowingReadAccessToURL_(url, root)
 
     def set_paused(self, paused: bool) -> None:
         self.paused = paused
