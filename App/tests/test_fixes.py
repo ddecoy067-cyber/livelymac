@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 import shutil
 import sys
 import tempfile
@@ -64,6 +65,35 @@ class BrokenLibraryTests(unittest.TestCase):
         self.write(json.dumps({"items": [], "activeID": "MISSING"}))
         store = WallpaperStore(self.dir.name)
         self.assertIsNotNone(store.active_id)
+
+
+class MissingFileStartupTests(unittest.TestCase):
+    """The app must show a wallpaper at startup, even when a file went away."""
+
+    def write(self, folder: str, row: dict) -> None:
+        with open(os.path.join(folder, "library.json"), "w", encoding="utf-8") as handle:
+            json.dump(row, handle)
+
+    def test_a_missing_active_file_falls_back_to_a_preset(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.write(folder, {"activeID": "G", "items": [
+                {"name": "Gone", "kind": "video", "source": "/nope/gone.mp4", "id": "G"},
+            ]})
+            store = WallpaperStore(folder)
+        self.assertEqual(store.active_item.kind, "preset")
+        # It stays in the library, so the user can see it and remove it.
+        self.assertTrue(any(row.id == "G" for row in store.items))
+
+    def test_an_active_file_that_is_there_stays(self):
+        with tempfile.TemporaryDirectory() as folder:
+            media = os.path.join(folder, "clip.mp4")
+            with open(media, "wb") as handle:
+                handle.write(b"video")
+            self.write(folder, {"activeID": "C", "items": [
+                {"name": "Clip", "kind": "video", "source": media, "id": "C"},
+            ]})
+            store = WallpaperStore(folder)
+        self.assertEqual(store.active_id, "C")
 
 
 class LoginSupportTests(unittest.TestCase):
@@ -226,6 +256,55 @@ class PackFileCountTests(unittest.TestCase):
         leftovers = os.path.join(self.support, "Wallpapers")
         if os.path.isdir(leftovers):
             self.assertEqual(os.listdir(leftovers), [])
+
+
+class SaverInstallTests(unittest.TestCase):
+    """A broken leftover saver must not block a new install."""
+
+    def setUp(self):
+        from lively import lockscreen
+
+        self.lockscreen = lockscreen
+        self.home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.home, True)
+
+        resources = os.path.join(self.home, "resources")
+        bundled = os.path.join(resources, "LiveMac.saver")
+        os.makedirs(os.path.join(bundled, "Contents"))
+        with open(os.path.join(bundled, "Contents", "Info.plist"), "wb") as handle:
+            plistlib.dump({"CFBundleIdentifier": lockscreen.SAVER_ID}, handle)
+
+        self.target = os.path.join(
+            self.home, "Library", "Screen Savers", "LiveMac.saver"
+        )
+        environment = mock.patch.dict(os.environ, {
+            "HOME": self.home,
+            "LIVEMAC_RESOURCES": resources,
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
+        # codesign exists only on macOS.
+        signature = mock.patch.object(lockscreen, "_sign", lambda saver: None)
+        signature.start()
+        self.addCleanup(signature.stop)
+
+    def test_a_broken_leftover_is_replaced(self):
+        os.makedirs(self.target)          # no Contents, no Info.plist
+        self.assertIsNone(self.lockscreen.install(self.home))
+        self.assertTrue(self.lockscreen.is_installed())
+
+    def test_a_plain_file_with_our_name_is_refused(self):
+        os.makedirs(os.path.dirname(self.target))
+        open(self.target, "wb").close()
+        self.assertIsNotNone(self.lockscreen.install(self.home))
+        self.assertFalse(self.lockscreen.is_installed())
+
+    def test_another_apps_saver_is_refused(self):
+        os.makedirs(os.path.join(self.target, "Contents"))
+        with open(os.path.join(self.target, "Contents", "Info.plist"), "wb") as handle:
+            plistlib.dump({"CFBundleIdentifier": "com.other.saver"}, handle)
+        self.assertIsNotNone(self.lockscreen.install(self.home))
+        self.assertEqual(self.lockscreen._identifier(self.target), "com.other.saver")
 
 
 class ItemRowTests(unittest.TestCase):

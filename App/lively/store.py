@@ -334,6 +334,22 @@ class WallpaperStore:
         self.span = bool(snapshot.get("span", False))
         self.pause_fullscreen = bool(snapshot.get("pauseFullscreen", True))
         self.apply_login_state()
+        self.show_preset_when_file_gone()
+
+    def show_preset_when_file_gone(self) -> None:
+        """A local file that went away must not leave the desktop empty.
+
+        The item stays in the library, so the user can see it and remove it.
+        """
+        item = self.active_item
+        if item is None or item.is_remote or item.kind == "preset":
+            return
+        if os.path.exists(item.source):
+            return
+        first = next((row for row in self.items if row.kind == "preset"), None)
+        if first is not None and first.id != self.active_id:
+            self.active_id = first.id
+            self.save()
 
     def apply_login_state(self) -> None:
         if not self.login_item:
