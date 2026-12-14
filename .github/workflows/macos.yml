@@ -1,8 +1,9 @@
 # Build LiveMac on a macOS runner.  The app and the screen saver need macOS,
 # so this workflow is the only place that checks the real build.
 #
-# GitHub retired the macos-14 image in November 2026.  macos-latest is the
-# current image, which is Apple Silicon.  The app it makes runs there.
+# macos-latest (Apple Silicon) has had no free runner for days, so this
+# build uses macos-13 (Intel) to get a result.  Switch back to
+# macos-latest when the arm64 pool has space, if you want an arm64 app.
 #
 # Each action is pinned to a commit, not a moving tag.  A changed tag would
 # let new code run in this build.
@@ -25,7 +26,7 @@ concurrency:
 jobs:
   build:
     name: Build the app and the screen saver
-    runs-on: macos-latest
+    runs-on: macos-13
     timeout-minutes: 40
     steps:
       - name: Check out the code
