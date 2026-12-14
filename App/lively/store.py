@@ -168,9 +168,14 @@ class WallpaperStore:
             return "This web page could not be shown. Check the address."
         return None
 
-    def add_imported(self, new_items: list[WallpaperItem]) -> None:
+    def add_imported(self, new_items: list[WallpaperItem]) -> int:
+        """Add the imported items and show the first one.
+
+        Returns how many items stayed in the library, so the message to the
+        user cannot count one that was dropped.
+        """
         if not new_items:
-            return
+            return 0
         added: list[WallpaperItem] = []
         for item in new_items:
             item.id = str(uuid.uuid4()).upper()
@@ -183,6 +188,8 @@ class WallpaperStore:
             self.items = [row for row in self.items if row.id != failed.id]
             self.save()
             self.remove_cached_files(failed)
+            return len(added) - 1
+        return len(added)
 
     def remove(self, item: WallpaperItem) -> None:
         if item.is_built_in:

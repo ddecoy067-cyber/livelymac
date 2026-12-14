@@ -305,17 +305,18 @@ class LibraryUI:
     def _finish_import(self, items, notes) -> None:
         """Runs on the main thread: the store and the page belong to it."""
         self.importing = False
-        count = len(items)
+        # Count what stayed: the store drops an item it cannot show.
+        count = self.store.add_imported(items) if items else 0
         done = f"Installed {count} wallpaper{'' if count == 1 else 's'}."
-        if items:
-            self.store.add_imported(items)
-        if notes and items:
+        if notes and count:
             # Say what worked and what did not, in one message.
             self.toast(done + "\n\n" + "\n\n".join(notes))
         elif notes:
             self.toast("\n\n".join(notes))
         elif not items:
             self.toast("No wallpaper was found. Choose a Lively .zip or a project folder.")
+        elif not count:
+            self.toast("The wallpaper could not be shown. Check that it plays.")
         else:
             self.toast(done)
         self.send_state()
@@ -365,8 +366,11 @@ class LibraryUI:
 
     def toast(self, text: str) -> None:
         if not self.page_ready:
-            # The page is not listening yet.  Show it when the page is ready.
-            self.pending_toast = text
+            # The page is not listening yet.  Show every message when it is
+            # ready, not only the last one.
+            self.pending_toast = (
+                f"{self.pending_toast}\n\n{text}" if self.pending_toast else text
+            )
             return
         self.evaluate("window.lively.toast(%s)" % json.dumps(text, ensure_ascii=True))
 
