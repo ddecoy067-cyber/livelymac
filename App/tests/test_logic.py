@@ -250,6 +250,36 @@ class PackNameTests(unittest.TestCase):
         self.assertEqual(sorted(row.name for row in items), ["Moon", "Sun"])
 
 
+class ReadRootTests(unittest.TestCase):
+    """A page inside a pack may read the files at the pack root."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.pack = os.path.join(self.dir.name, "pack")
+        os.makedirs(os.path.join(self.pack, "sub"))
+
+    def test_a_page_in_a_subfolder_uses_the_pack_root(self):
+        with open(os.path.join(self.pack, "project.json"), "w", encoding="utf-8") as handle:
+            handle.write("{}")
+        page = os.path.join(self.pack, "sub", "page.html")
+        open(page, "wb").close()
+        self.assertEqual(library.read_root(page), self.pack)
+
+    def test_a_page_without_a_manifest_keeps_its_folder(self):
+        page = os.path.join(self.pack, "sub", "page.html")
+        open(page, "wb").close()
+        self.assertEqual(library.read_root(page), os.path.dirname(page))
+
+    def test_the_highest_manifest_is_the_root(self):
+        for folder in (self.pack, os.path.join(self.pack, "sub")):
+            with open(os.path.join(folder, "project.json"), "w", encoding="utf-8") as handle:
+                handle.write("{}")
+        page = os.path.join(self.pack, "sub", "page.html")
+        open(page, "wb").close()
+        self.assertEqual(library.read_root(page), self.pack)
+
+
 class CatalogueTests(unittest.TestCase):
     HOSTS = (
         "livelywallpaper.net", "wallpaperengine.space", "wallpaperengine.io",

@@ -257,6 +257,27 @@ def _find_media(folder: str) -> str | None:
     return fallback
 
 
+def read_root(media: str) -> str:
+    """The folder a local page may read: its own pack root, when it has one.
+
+    The importer copies the whole pack, and a page in a subfolder still needs
+    the files next to the manifest (`../assets/style.css`).  A folder with no
+    manifest gives the page folder only.
+    """
+    folder = os.path.dirname(media)
+    if not folder:
+        return media
+    for _ in range(4):
+        parent = os.path.dirname(folder)
+        if not parent or parent == folder:
+            break
+        if any(os.path.isfile(os.path.join(parent, name)) for name in MANIFESTS):
+            folder = parent
+        else:
+            break
+    return folder
+
+
 def supported(path: str) -> bool:
     """True when this file is a video, picture or web page we can show."""
     ext = os.path.splitext(path)[1].lstrip(".").lower()
