@@ -5,6 +5,7 @@ import struct
 import sys
 import tempfile
 import threading
+import types
 import unittest
 import zlib
 from pathlib import Path
@@ -273,6 +274,53 @@ class PageReaderTest(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertTrue(found[0][0].endswith("/shot"))
         self.assertGreater(found[0][1].width, 10)
+
+
+def fake_playwright(html: str = "", fail: Exception | None = None):
+    """A stand-in for the playwright package, so the browser test needs no
+    browser.  `fail` makes the launch fail, as it does without Chromium."""
+    engine = mock.MagicMock()
+    engine.__enter__.return_value = engine       # `with sync_playwright() as engine`
+    page = engine.chromium.launch.return_value.new_page.return_value
+    page.title.return_value = "Wallpapers"     # not the bot check
+    page.content.return_value = html
+    if fail is not None:
+        engine.chromium.launch.side_effect = fail
+    sync_api = types.ModuleType("playwright.sync_api")
+    sync_api.sync_playwright = mock.MagicMock(return_value=engine)
+    package = types.ModuleType("playwright")
+    package.sync_api = sync_api
+    return {"playwright": package, "playwright.sync_api": sync_api}, page
+
+
+class BrowserFallbackTest(unittest.TestCase):
+    """When the plain read fails, the tool tries a browser.  It must say how to
+    fix the problem when there is no browser."""
+
+    def test_a_busy_page_is_read_in_the_browser(self):
+        page_text = '<img src="/shot">'
+        with Server({"/page": [(429, b"")]}) as site:
+            modules, page = fake_playwright(page_text)
+            with mock.patch.dict(sys.modules, modules):
+                with mock.patch("font_maker.time.sleep"):
+                    html = font_maker.page_html(site.url + "/page")
+        self.assertEqual(html, page_text)
+        self.assertEqual(len(site.paths), 3)          # the plain read still gave up
+        page.goto.assert_called_once()
+        self.assertTrue(page.goto.call_args[0][0].endswith("/page"))
+
+    def test_a_missing_browser_says_how_to_add_one(self):
+        with Server({"/page": [(429, b"")]}) as site:
+            modules, _ = fake_playwright(
+                fail=RuntimeError("Executable doesn't exist"))
+            with mock.patch.dict(sys.modules, modules):
+                with mock.patch("font_maker.time.sleep"):
+                    with self.assertRaises(font_maker.PictureError) as caught:
+                        font_maker.page_html(site.url + "/page")
+        message = str(caught.exception)
+        self.assertIn("python3 -m pip install playwright", message)
+        self.assertIn("python3 -m playwright install chromium", message)
+        self.assertIn("--page saved.html", message)
 
 
 class SiteTest(unittest.TestCase):
