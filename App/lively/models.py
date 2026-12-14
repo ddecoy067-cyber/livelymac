@@ -19,6 +19,10 @@ def public_host(hostname: str) -> bool:
         return False
     if name.endswith((".localhost", ".local", ".internal", ".home.arpa")):
         return False
+    # A name of digits and dots is a short form of an address: "127.1" and
+    # "2130706433" both reach this Mac.  A real name has a letter in it.
+    if all(character.isdigit() or character == "." for character in name):
+        return False
     try:
         address = ipaddress.ip_address(name)
     except ValueError:

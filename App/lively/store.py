@@ -148,7 +148,19 @@ class WallpaperStore:
             or not public_host(parts.hostname)
         ):
             return "Enter a public https web address. A local address is not allowed."
-        item = WallpaperItem(name=parts.hostname, kind="web", source=text)
+        # The same page must not sit in the library twice.
+        existing = next(
+            (row for row in self.items if row.is_remote and row.source == text),
+            None,
+        )
+        if existing is not None:
+            if not self.activate(existing):
+                return "This web page could not be shown. Check the address."
+            return None
+        # The path tells two pages on one site apart.
+        path = parts.path.rstrip("/")
+        name = (parts.hostname + path)[:60]
+        item = WallpaperItem(name=name, kind="web", source=text)
         self.items.append(item)
         if not self._show(item):
             self.items = [row for row in self.items if row.id != item.id]
