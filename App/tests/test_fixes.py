@@ -96,6 +96,39 @@ class MissingFileStartupTests(unittest.TestCase):
         self.assertEqual(store.active_id, "C")
 
 
+class DuplicateIdTests(unittest.TestCase):
+    """Two rows with one id must become two cards that work."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        first = os.path.join(self.dir.name, "a.mp4")
+        second = os.path.join(self.dir.name, "b.mp4")
+        for path in (first, second):
+            with open(path, "wb") as handle:
+                handle.write(b"video")
+        with open(os.path.join(self.dir.name, "library.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump({"activeID": "SAME", "items": [
+                {"name": "a", "kind": "video", "source": first, "id": "SAME"},
+                {"name": "b", "kind": "video", "source": second, "id": "SAME"},
+            ]}, handle)
+        self.store = WallpaperStore(self.dir.name)
+
+    def test_each_row_gets_its_own_id(self):
+        rows = [row for row in self.store.items if not row.is_built_in]
+        self.assertEqual(len(rows), 2)
+        self.assertNotEqual(rows[0].id, rows[1].id)
+        # The first row keeps the old id, so the active choice still works.
+        self.assertEqual(self.store.active_id, rows[0].id)
+
+    def test_removing_one_card_keeps_the_other(self):
+        rows = [row for row in self.store.items if not row.is_built_in]
+        self.store.remove(rows[0])
+        left = [row.name for row in self.store.items if not row.is_built_in]
+        self.assertEqual(left, [rows[1].name])
+
+
 class LoginSupportTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

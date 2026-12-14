@@ -315,12 +315,18 @@ class WallpaperStore:
             snapshot = {}          # a wrong file must not stop the app
         rows = snapshot.get("items", [])
         merged = []
+        seen_ids: set[str] = set()
         for row in rows if isinstance(rows, list) else []:
             if not isinstance(row, dict):
                 continue
             item = WallpaperItem.from_json(row)
             if not item.source:
                 continue
+            if item.id in seen_ids:
+                # A hand-edited file can repeat an id.  Two cards with one id
+                # cannot be told apart, and Remove would delete both rows.
+                item.id = str(uuid.uuid4()).upper()
+            seen_ids.add(item.id)
             merged.append(item)
         known = {row.source for row in merged if row.is_built_in}
         for row in presets:
