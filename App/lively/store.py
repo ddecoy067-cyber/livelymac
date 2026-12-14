@@ -133,6 +133,13 @@ class WallpaperStore:
         if not text or "\\" in text or any(character.isspace() for character in text):
             return "Enter a full https web address."
         parts = urlsplit(text)
+        try:
+            port = parts.port
+        except ValueError:
+            # A port outside 1-65535, or not a number.
+            return "Enter a full https web address."
+        if port is not None and port < 1:
+            return "Enter a full https web address."
         if (
             parts.scheme != "https"
             or not parts.hostname
