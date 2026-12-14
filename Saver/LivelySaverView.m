@@ -420,7 +420,9 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
     } else if ([kind isEqual:@"video"]) {
         [self showVideo:[NSURL fileURLWithPath:source] fit:fit mute:mute];
     } else if ([kind isEqual:@"image"]) {
-        if ([[source.pathExtension lowercaseString] isEqual:@"gif"]) {
+        // A web view plays an animated GIF or WebP; NSImage shows one frame.
+        NSString *ext = [source.pathExtension lowercaseString];
+        if ([ext isEqual:@"gif"] || [ext isEqual:@"webp"]) {
             [self showGIF:[NSURL fileURLWithPath:source] fit:fit];
         } else {
             [self showImage:[NSURL fileURLWithPath:source] fit:fit];

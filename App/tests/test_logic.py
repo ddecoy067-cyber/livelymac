@@ -59,10 +59,26 @@ class StoreTests(unittest.TestCase):
                     "https://", "http://example.com", "https://localhost:8080/",
                     "https://127.0.0.1/", "https://[::1]/", "https://router.local/",
                     "https://192.168.1.1/", "https://example.com:99999/",
-                    "https://example.com:0/", "https://example.com:abc/"):
+                    "https://example.com:0/", "https://example.com:abc/",
+                    "https://127.1/", "https://2130706433/", "https://10.1/"):
             self.assertIsNotNone(self.store.add_web_wallpaper(bad), bad)
         self.assertIsNone(self.store.add_web_wallpaper("https://example.com/wall"))
         self.assertEqual(self.store.active_item.kind, "web")
+        # The name shows the page, not just the site.
+        self.assertEqual(self.store.active_item.name, "example.com/wall")
+
+    def test_the_same_web_page_is_added_once(self):
+        for _ in range(2):
+            self.assertIsNone(self.store.add_web_wallpaper("https://example.com/wall"))
+        pages = [row for row in self.store.items if row.is_remote]
+        self.assertEqual(len(pages), 1)
+        self.assertEqual(self.store.active_id, pages[0].id)
+
+    def test_two_pages_on_one_site_are_two_cards(self):
+        self.assertIsNone(self.store.add_web_wallpaper("https://example.com/one"))
+        self.assertIsNone(self.store.add_web_wallpaper("https://example.com/two"))
+        pages = sorted(row.name for row in self.store.items if row.is_remote)
+        self.assertEqual(pages, ["example.com/one", "example.com/two"])
 
 
 class ImporterTests(unittest.TestCase):
