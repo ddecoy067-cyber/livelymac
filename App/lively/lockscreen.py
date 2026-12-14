@@ -88,9 +88,15 @@ def install(support_dir: str) -> str | None:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         if os.path.islink(target):
             return "A different screen saver already uses this name."
-        if os.path.exists(target) and _identifier(target) != SAVER_ID:
-            # Remove only our own saver, never another app's.
-            return "A different screen saver already uses this name."
+        if os.path.exists(target):
+            identifier = _identifier(target)
+            # Remove only our own saver, never another app's.  A folder with
+            # no readable bundle is a broken leftover, so a new copy replaces
+            # it.  A plain file is not ours either.
+            if identifier is not None and identifier != SAVER_ID:
+                return "A different screen saver already uses this name."
+            if identifier is None and not os.path.isdir(target):
+                return "A different screen saver already uses this name."
         shutil.rmtree(temp, ignore_errors=True)
         shutil.copytree(source, temp, symlinks=True)
         if os.path.exists(target):
