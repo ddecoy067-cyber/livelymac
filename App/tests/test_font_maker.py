@@ -181,27 +181,30 @@ class PipelineTest(unittest.TestCase):
         self.assertGreater(tallest, 0)
 
 
-class BusyServer:
-    """A local web server for the page reader.  It counts each request.
+class Server:
+    """A local web server for the tests.
 
-    `statuses` is the answer for each request in turn.  When the list runs
-    out, the server gives the page or a picture with 200.
+    `routes` maps a path to its answers: a list of (HTTP code, body) pairs.
+    The last answer repeats, so one pair means the same answer every time.
+    `paths` records what the tool asked for, in order.
     """
 
-    def __init__(self, statuses, page="", picture=b""):
-        self.statuses = list(statuses)
-        self.page = page.encode("utf-8")
-        self.picture = picture
+    def __init__(self, routes: dict[str, list[tuple[int, bytes]]]):
+        self.routes = routes
         self.paths: list[str] = []
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 outer.paths.append(self.path)
-                code = outer.statuses.pop(0) if outer.statuses else 200
-                body = outer.page if self.path in ("/", "/page") else outer.picture
+                answers = outer.routes.get(self.path)
+                if not answers:
+                    code, body = 404, b""
+                elif len(answers) > 1:
+                    code, body = answers.pop(0)
+                else:
+                    code, body = answers[0]
                 self.send_response(code)
-                self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Length", str(len(body)))
                 if code != 200:
                     self.send_header("Retry-After", "1")
@@ -231,16 +234,17 @@ class PageReaderTest(unittest.TestCase):
     """The page reader must wait out a busy site and take a saved copy."""
 
     def test_two_busy_answers_then_the_page(self):
-        page = '<img src="/shot">'
-        with BusyServer([429, 429], page=page) as site:
+        page = b'<img src="/shot">'
+        routes = {"/page": [(429, b""), (429, b""), (200, page)]}
+        with Server(routes) as site:
             with mock.patch("font_maker.time.sleep") as sleep:
                 html = font_maker.read_page(site.url + "/page")
             self.assertEqual(len(site.paths), 3)        # two refusals, then the page
             self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(1)])
-        self.assertEqual(html, page)
+        self.assertEqual(html, page.decode())
 
     def test_a_page_that_stays_busy_is_an_error(self):
-        with BusyServer([429, 429, 429]) as site:
+        with Server({"/page": [(429, b"")]}) as site:
             with mock.patch("font_maker.time.sleep"):
                 with self.assertRaises(font_maker.PictureError):
                     font_maker.read_page(site.url + "/page")
@@ -262,7 +266,7 @@ class PageReaderTest(unittest.TestCase):
             saved = root / "saved.html"
             saved.write_text('<img src="/shot">', encoding="utf-8")
             # The saved copy means the page is never asked for, only the picture.
-            with BusyServer([], picture=raw) as site:
+            with Server({"/shot": [(200, raw)]}) as site:
                 found = font_maker.from_site(site.url + "/page", 4, 400,
                                              out=root / "out", saved=saved)
                 self.assertEqual(site.paths, ["/shot"])  # no page request
@@ -275,30 +279,14 @@ class SiteTest(unittest.TestCase):
     """A page that links to pictures with no extension in the name."""
 
     def test_picture_kind_comes_from_the_bytes(self):
-        import functools
-        import http.server
-        import tempfile
-        import threading
-
+        picture = line_of("ABC")
+        raw = png(picture.gray, picture.width, picture.height)
+        page = b'<img src="/shot">'
+        routes = {"/index.html": [(200, page)], "/shot": [(200, raw)]}
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            picture = line_of("ABC")
-            (root / "shot").write_bytes(png(picture.gray, picture.width, picture.height))
-            (root / "index.html").write_text('<img src="/shot">', encoding="utf-8")
-            handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=folder)
-            handler.log_message = lambda *args, **kwargs: None
-            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
-            saved = font_maker.OUT
-            font_maker.OUT = root / "out"
-            try:
-                url = "http://127.0.0.1:%d/index.html" % server.server_port
-                found = font_maker.from_site(url, 4, 400)
-            finally:
-                font_maker.OUT = saved
-                server.shutdown()
-                server.server_close()
+            with Server(routes) as site:
+                found = font_maker.from_site(site.url + "/index.html", 4, 400,
+                                             out=Path(folder) / "out")
         self.assertEqual(len(found), 1)
         self.assertTrue(found[0][0].endswith("/shot"))
         self.assertGreater(found[0][1].width, 10)
