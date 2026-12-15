@@ -25,6 +25,7 @@ check the work.
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import math
 import re
@@ -728,7 +729,9 @@ def _cmap(mapping: dict[int, int]) -> bytes:
 
 
 # ------------------------------------------------------------------ pictures
-def read_folder(paths: list[Path], max_side: int) -> list[tuple[str, Picture]]:
+def read_folder(paths: list[Path], max_side: int):
+    """Yield one picture at a time, so a folder of many pictures does not
+    fill the memory all at once."""
     files: list[Path] = []
     for path in paths:
         if path.is_dir():
@@ -737,16 +740,14 @@ def read_folder(paths: list[Path], max_side: int) -> list[tuple[str, Picture]]:
                                 (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")))
         elif path.is_file():
             files.append(path)
-    pictures = []
     for path in files:
         try:
-            pictures.append((path.name, shrink(load_image(path), max_side)))
+            yield (path.name, shrink(load_image(path), max_side))
         except Exception as error:
             # One damaged picture must not stop the others.  A cut PNG raises
             # zlib.error, a cut JPEG raises OSError, and Pillow raises its own
             # errors for bytes that are not a picture.
             print("skip %s: %s" % (path.name, error), file=sys.stderr)
-    return pictures
 
 
 PAGE_BYTES = 8 * 1024 * 1024
@@ -907,14 +908,6 @@ def main() -> int:
     parser.add_argument("--install", action="store_true", help="copy the font to ~/Library/Fonts")
     args = parser.parse_args()
 
-    pictures: list[tuple[str, Picture]] = read_folder(args.images, args.max_side)
-    if args.site:
-        try:
-            pictures.extend(from_site(args.site, args.site_limit, args.max_side,
-                                      args.out, args.page))
-        except Exception as error:
-            print("site skipped: %s" % error, file=sys.stderr)
-
     # The sample teaches the letters.  Without it the tool has no letter to
     # name, so it must say that here, not after a long run with no result.
     if args.page and not args.site:
@@ -923,7 +916,7 @@ def main() -> int:
         parser.error("--sample and --text are needed, so the tool knows each letter")
     if not args.text:
         parser.error("--text is needed with --sample")
-    if not pictures:
+    if not args.images and not args.site:
         parser.error("add --images or --site: the pictures to read letters from")
 
     try:
@@ -942,8 +935,17 @@ def main() -> int:
     report = []
     per_letter: dict[str, Part] = {}
     sources: dict[str, str] = {}
+    # Pictures from a site are bounded by --site-limit, so they are small.
+    site_pictures: list[tuple[str, Picture]] = []
+    if args.site:
+        try:
+            site_pictures = from_site(args.site, args.site_limit, args.max_side,
+                                      args.out, args.page)
+        except Exception as error:
+            print("site skipped: %s" % error, file=sys.stderr)
     if known:
-        for name, picture in pictures:
+        for name, picture in itertools.chain(read_folder(args.images, args.max_side),
+                                            site_pictures):
             _parts, lines = find_text(picture, sample_count or len(known))
             rows = []
             for line in lines:

@@ -314,6 +314,9 @@ class GifSession(WallpaperSession):
         if value == self.paused:
             return
         self.paused = value
+        # Free the cached still frame while the GIF plays again.
+        if not value:
+            self._still = None
         for view in self.views:
             self._load(view)
 

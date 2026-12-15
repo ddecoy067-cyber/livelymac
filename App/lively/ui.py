@@ -481,12 +481,19 @@ class LibraryUI:
             cache[item.id] = key
         return key
 
+    # Keep only a small cache of decoded previews.  The page holds the ones
+    # it has already received, so Python does not need to keep them too.
+    THUMB_CACHE_MAX = 64
+
     def thumbnail_for(self, item, key: str) -> str | None:
         if key not in self.thumbnails:
             try:
                 self.thumbnails[key] = self.make_thumbnail(item)
             except Exception:
                 self.thumbnails[key] = None
+            # Bound the cache, so many wallpapers cannot fill the memory.
+            while len(self.thumbnails) > self.THUMB_CACHE_MAX:
+                self.thumbnails.pop(next(iter(self.thumbnails)))
         return self.thumbnails[key]
 
     def new_thumbnails(self) -> dict[str, str]:
@@ -507,6 +514,8 @@ class LibraryUI:
             if data:
                 rows[key] = data
                 self.sent_thumbs.add(key)
+                # The page now holds this preview.  Drop it here to save memory.
+                self.thumbnails.pop(key, None)
             else:
                 # Do not decode a broken file again on every state change.
                 self.failed_thumbs.add(key)
