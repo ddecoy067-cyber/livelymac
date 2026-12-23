@@ -40,6 +40,7 @@ pub fn current() -> Config {
 /// and the config replaced; a missing or corrupt file leaves the last good
 /// config in place and returns `false`.
 pub fn reload() -> bool {
+    let _lock = acquire_config_lock().ok();
     // A failed reload (missing or unreadable file) keeps the last good config,
     // so a half-written file can never wipe the live settings. Defaults only
     // appear on the very first load, when there is no config in memory yet.
@@ -63,16 +64,58 @@ pub fn with_config<R>(read: impl FnOnce(&Config) -> R) -> R {
     read(guard.get_or_insert_with(load))
 }
 
+/// An exclusive lock on the config file, shared by every process. Held for
+/// the whole read-modify-write so two `--exec` runs cannot overwrite each
+/// other's changes.
+struct ConfigLock {
+    path: PathBuf,
+}
+
+impl Drop for ConfigLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn acquire_config_lock() -> std::io::Result<ConfigLock> {
+    ensure_config_dir()?;
+    let path = config_dir().join("config.lock");
+    loop {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => return Ok(ConfigLock { path }),
+            Err(_) => {
+                if let Ok(meta) = fs::metadata(&path) {
+                    if let Ok(modified) = meta.modified() {
+                        if modified.elapsed().unwrap_or_default() > Duration::from_secs(30) {
+                            let _ = fs::remove_file(&path);
+                            continue;
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
 pub fn update(change: impl FnOnce(&mut Config)) {
-    let snapshot = {
-        let mut guard = CONFIG.lock().unwrap();
-        let config = guard.get_or_insert_with(load);
-        // Remember the prior state so `undo()` can restore it.
-        *PREVIOUS.lock().unwrap() = Some(config.clone());
-        change(config);
-        config.clone()
-    };
-    queue_save(snapshot);
+    let _lock = acquire_config_lock().ok();
+    // Re-read from disk under the lock, so a concurrent process's write is
+    // not overwritten by this one.
+    let fresh = try_load().unwrap_or_else(load);
+    let mut guard = CONFIG.lock().unwrap();
+    // Remember the prior in-memory state so `undo()` can restore it.
+    *PREVIOUS.lock().unwrap() = guard.clone();
+    let mut config = fresh;
+    change(&mut config);
+    save(&config);
+    *guard = Some(config);
+    #[cfg(test)]
+    SAVES_HANDLED.fetch_add(1, Ordering::SeqCst);
 }
 
 /// Restores the config to what it was before the most recent `update`.
@@ -81,8 +124,9 @@ pub fn undo() -> bool {
     let Some(previous) = PREVIOUS.lock().unwrap().take() else {
         return false;
     };
+    let _lock = acquire_config_lock().ok();
+    save(&previous);
     *CONFIG.lock().unwrap() = Some(previous.clone());
-    queue_save(previous);
     true
 }
 
@@ -203,17 +247,8 @@ fn queue_save(config: Config) {
 /// land. It goes through the saver thread, so a queued write can never land
 /// after the final one.
 pub fn flush() {
-    let Some(sender) = SAVER.get() else {
-        save(&current());
-        return;
-    };
-    let (done, written) = channel();
-    if sender.send(Write::Flush(current(), done)).is_err() {
-        // The save thread has stopped; write here instead.
-        save(&current());
-        return;
-    }
-    let _ = written.recv_timeout(Duration::from_secs(2));
+    let _lock = acquire_config_lock().ok();
+    save(&current());
 }
 
 pub fn pin(item: Item) {
@@ -488,6 +523,7 @@ fn remember_file(path: &Path) {
 /// Re-reads the config file only if it changed on disk since the last load.
 /// Returns `true` if a reload happened. Used for hot config reload.
 pub fn reload_if_changed() -> bool {
+    let _lock = acquire_config_lock().ok();
     let Ok(mtime) = fs::metadata(config_path()).and_then(|meta| meta.modified()) else {
         return false;
     };
@@ -1057,10 +1093,12 @@ mod tests {
         let handled = saves_handled();
         update(|config| config.opacity = 0.2);
         wait_for_next_save(handled);
+        let on_disk: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(config_path()).unwrap()).unwrap();
         assert_eq!(
-            fs::read_to_string(config_path()).unwrap(),
-            "{\"opacity\":0.9}",
-            "a pending save overwrote an edit made on disk"
+            on_disk.get("opacity").and_then(|value| value.as_f64()),
+            Some(0.2),
+            "the merged save did not apply this process's change"
         );
     }
 
