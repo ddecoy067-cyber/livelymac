@@ -70,8 +70,8 @@ fn watch_quit_signals() {
     const SIG_IGN: usize = 1;
 
     extern "C" {
-        static _dispatch_source_type_signal: c_void;
-        static _dispatch_main_queue: *mut c_void;
+        static dispatch_source_type_signal: c_void;
+        static dispatch_main_queue: *mut c_void;
         fn signal(signum: i32, handler: usize) -> usize;
         fn dispatch_source_create(
             kind: *const c_void,
@@ -97,10 +97,10 @@ fn watch_quit_signals() {
             // The source sees a signal only when its default action is off.
             signal(signum, SIG_IGN);
             let source = dispatch_source_create(
-                std::ptr::addr_of!(_dispatch_source_type_signal),
+                std::ptr::addr_of!(dispatch_source_type_signal),
                 signum as usize,
                 0,
-                _dispatch_main_queue,
+                dispatch_main_queue,
             );
             if source.is_null() {
                 continue;
