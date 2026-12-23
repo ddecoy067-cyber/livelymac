@@ -163,6 +163,14 @@ define_class!(
             settings::show();
         }
 
+        #[unsafe(method(openLiveMac:))]
+        fn open_live_mac(&self, _sender: Option<&AnyObject>) {
+            let Some(mtm) = MainThreadMarker::new() else { return; };
+            if let Err(err) = crate::live::ui::start(mtm) {
+                eprintln!("LiveMac: {err}");
+            }
+        }
+
         #[unsafe(method(showTheBar:))]
         fn show_the_bar(&self, _sender: Option<&AnyObject>) {
             bar::show();
@@ -436,11 +444,12 @@ fn build_menu(mtm: MainThreadMarker) {
     let show = menu_item(mtm, "Show the Bar", Some(sel!(showTheBar:)), "");
     let hide_bar = menu_item(mtm, "Hide the Bar", Some(sel!(hideTheBar:)), "");
     let settings_again = menu_item(mtm, "Settings…", Some(sel!(openSettings:)), ",");
-    for item in [&panel, &help, &show, &hide_bar, &settings_again] {
+    let live_mac = menu_item(mtm, "LiveMac Library", Some(sel!(openLiveMac:)), "");
+    for item in [&panel, &help, &show, &hide_bar, &settings_again, &live_mac] {
         target_delegate(item);
     }
     help.setKeyEquivalentModifierMask(NSEventModifierFlags::Command | NSEventModifierFlags::Shift);
-    for item in [&panel, &help, &show, &hide_bar] {
+    for item in [&panel, &help, &show, &hide_bar, &live_mac] {
         commands_menu.addItem(item);
     }
     commands_menu.addItem(&NSMenuItem::separatorItem(mtm));

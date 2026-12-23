@@ -12,6 +12,11 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/macpaws "$APP/Contents/MacOS/MacPaws"
 cp Info.plist "$APP/Contents/Info.plist"
+# LiveMac library page, so the wallpaper window can load.
+if [ -d "../../App/ui" ]; then
+    mkdir -p "$APP/Contents/Resources/ui"
+    cp -R ../../App/ui/* "$APP/Contents/Resources/ui/"
+fi
 # One version number: the bundle takes it from Cargo.toml.
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" \
     -c "Set :CFBundleVersion $VERSION" "$APP/Contents/Info.plist"

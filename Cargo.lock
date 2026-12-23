@@ -354,14 +354,26 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "macpaws"
 version = "1.2.0"
 dependencies = [
+ "base64 0.22.1",
  "block2",
+ "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-av-foundation",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-media",
  "objc2-foundation",
+ "objc2-image-io",
  "objc2-quartz-core",
+ "objc2-service-management",
+ "objc2-web-kit",
+ "plist",
  "serde",
  "serde_json",
+ "url",
+ "uuid",
+ "zip",
 ]
 
 [[package]]
