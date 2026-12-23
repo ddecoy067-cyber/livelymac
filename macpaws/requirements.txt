@@ -1,0 +1,19 @@
+# MacPaws — everything needed to build and run it, in one file.
+#
+# Install it all with one command:
+#     brew bundle --file=requirements.txt
+#
+# `brew bundle` installs whatever is missing and skips the rest, so it is safe
+# to run again at any time.
+#
+# The only thing Homebrew cannot install is Apple's own toolchain: the Xcode
+# Command Line Tools (`codesign`, the macOS SDK). Homebrew needs them anyway.
+# If `xcode-select -p` prints nothing, install them first with
+# `xcode-select --install`.
+#
+# What the package below gives you:
+#   rust  → cargo, rustc, rustfmt, clippy. Homebrew's rust formula ships all
+#           four, so `cargo build`, `cargo run`, `cargo clippy` and
+#           `cargo fmt` work with no rustup.
+
+brew "rust"

@@ -9,9 +9,9 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 echo "== Rust tests =="
 if command -v cargo >/dev/null 2>&1; then
-    cargo test --manifest-path "$ROOT/Cargo.toml"
+    cargo test --manifest-path "$ROOT/Cargo.toml" --workspace
     if rustup target list --installed 2>/dev/null | grep -q "aarch64-apple-darwin"; then
-        cargo check --manifest-path "$ROOT/Cargo.toml" --target aarch64-apple-darwin
+        cargo check --manifest-path "$ROOT/Cargo.toml" --workspace --target aarch64-apple-darwin
     fi
 else
     echo "cargo not found; Rust checks skipped"

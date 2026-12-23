@@ -22,7 +22,7 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 echo "== Rust app =="
-cargo build --release --manifest-path "$ROOT/Cargo.toml"
+cargo build --release --manifest-path "$ROOT/Cargo.toml" --workspace
 
 echo "== screen saver (Objective-C) =="
 rm -rf "$SAVER_BUILD"
@@ -104,5 +104,10 @@ PLIST
 echo "== sign =="
 codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
 
+echo "== MacPaws app =="
+if [ -x "$ROOT/macpaws/scripts/make-app.sh" ]; then
+    (cd "$ROOT/macpaws" && bash scripts/make-app.sh)
+fi
+
 echo "Built: $APP"
-echo "Open it with: open \"$APP\""
+echo "Open it with: open $APP"

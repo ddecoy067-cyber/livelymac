@@ -1,0 +1,23 @@
+[package]
+name = "macpaws"
+version = "1.2.0"
+edition = "2021"
+rust-version = "1.80"
+description = "A lightweight, customisable task bar for macOS, with a command panel that also runs on Linux"
+license = "MIT"
+authors = ["MacPaws contributors"]
+keywords = ["macos", "taskbar", "dock", "command-panel", "bar"]
+categories = ["command-line-utilities", "gui"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-av-foundation = "0.3"
+objc2-quartz-core = "0.3"
+block2 = "0.6"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
