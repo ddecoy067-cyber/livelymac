@@ -4,7 +4,7 @@
 
 Made by **ddecoy067-cyber**. Version 1.1.
 
-LiveMac is an animated wallpaper app for macOS. It is written in Python 3 and
+LiveMac is an animated wallpaper app for macOS. It is written in Rust and
 Objective-C. It uses no Swift. It draws a video, a GIF, a picture, a web page or
 a built-in scene on the desktop, behind the Finder icons. The lock screen can
 show the same wallpaper through a screen saver.
@@ -68,9 +68,8 @@ codec packs. A Lively `scene.pkg` cannot be played on macOS.
 ## Requirements
 
 - macOS 13 or later
-- Python 3.11 or later
+- Rust, installed from https://rustup.rs
 - Xcode Command Line Tools (`xcrun clang`), to build the screen saver
-- PyObjC, installed by the build script
 
 ## Build and run
 
@@ -79,14 +78,13 @@ Scripts/build.sh
 open "dist/LiveMac.app"
 ```
 
-`build.sh` does five things:
+`build.sh` does four things:
 
-1. Builds `Saver/LivelySaverView.m` with clang into the `LiveMac.saver` bundle.
-2. Copies the Python package and the web interface into the app bundle.
-3. Makes `LiveMac.icns` from `Assets/LiveMac-1024.png` with `sips` and
-   `iconutil`.
-4. Makes a virtual environment in the bundle and installs `requirements.txt`.
-5. Signs the app and the saver ad hoc, so macOS can load them.
+1. Builds the Rust app with cargo into `target/release/livelymac`.
+2. Builds `Saver/LivelySaverView.m` with clang into the `LiveMac.saver` bundle.
+3. Copies the web interface and the screen saver into the app bundle, and makes
+   `LiveMac.icns` from `Assets/LiveMac-1024.png` with `sips` and `iconutil`.
+4. Signs the app and the saver ad hoc, so macOS can load them.
 
 The script stops with a clear message on a machine that is not macOS.
 
@@ -107,37 +105,38 @@ The runner is Apple Silicon, so the artifact is an Apple Silicon app.
 The build installs wheels only, from exact versions in `requirements.txt`, so a
 package cannot run its own build code.
 
-For development, run the sources directly:
+For development on macOS, run the built binary:
 
 ```sh
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-PYTHONPATH=App .venv/bin/python3 -m lively.main
+cargo build
+LIVEMAC_RESOURCES="$PWD/App/ui" ./target/debug/livelymac
 ```
 
 ## How it works
 
 The app has four parts:
 
-1. **The library** (`App/lively/store.py`) keeps the list of wallpapers and the
-   settings in `library.json`. It holds no window and needs no macOS to run.
-2. **The window** (`App/lively/ui.py`) shows a local web page (`App/ui/`). The
-   page sends one message for each button, and Python sends the new state back.
-3. **The engine** (`App/lively/engine.py`) makes the borderless desktop
-   windows. It asks a session (`App/lively/sessions.py`) for the surface in it.
+1. **The library** (`src/store.rs`, `src/library.rs`) keeps the list of
+   wallpapers and the settings in `library.json`. It holds no window and needs
+   no macOS to run.
+2. **The window** (`src/ui.rs`) shows a local web page (`App/ui/`). The page
+   sends one message for each button, and Rust sends the new state back.
+3. **The engine** (`src/engine.rs`) makes the borderless desktop windows. It
+   asks a session (`src/sessions.rs`) for the surface in it.
 4. **The screen saver** (`Saver/`) is written in Objective-C. macOS loads it in
-   its own process, so Python cannot run there. The app copies it into place.
+   its own process, so Rust cannot run there. The app copies it into place.
 
-A click in the page goes to `ui.py`, then to `store.py`, then to `engine.py`,
+A click in the page goes to `ui.rs`, then to `store.rs`, then to `engine.rs`,
 and the new state goes back to the page. Only the engine draws on the desktop.
 
 ## Credits
 
 LiveMac uses these libraries and frameworks:
 
-- **Python 3** — the app and the tools. PSF License 2.0.
+- **Rust** — the app. MIT or Apache-2.0.
+- **Python 3** — the tools in `Tools/`. PSF License 2.0.
   <https://www.python.org>
-- **PyObjC 13.1** — the bridge from Python to macOS. MIT License.
+- **objc2** — the bridge from Rust to macOS. MIT License.
   The packages are `pyobjc-framework-Cocoa`, `pyobjc-framework-Quartz`,
   `pyobjc-framework-CoreMedia`, `pyobjc-framework-AVFoundation`,
   `pyobjc-framework-WebKit` and `pyobjc-framework-ServiceManagement`.
@@ -219,30 +218,27 @@ library is not lost.
   from a large app window.
 - The page changes only the cards that changed, so a click does not decode
   every preview again or move the scroll.
-- The virtual environment in the bundle uses the Python of the build machine.
-  Build the app again after you move it or change Python.
+- The app binary is a native Apple Silicon build. Build it again after you move it.
 
 ## Tests
 
 ```sh
-python3 -m unittest discover -s App/tests
+cargo test
 ```
 
 The tests cover the store, the importer, the zip checks and ratio, folder links,
 confined paths, the catalogue links, the pack limits, a broken library file,
 Launch at Login support, the one-file import, a second click on the active
 wallpaper, the span and fullscreen settings, the data folder, special files and
-a manifest that points into a dot folder. They do not need macOS, PyObjC or a
+a manifest that points into a dot folder. They run on Linux and macOS, without a
 display.
-
-Four more checks keep the page and the Python side in step: every page id that
-`app.js` looks up exists in `index.html`, every command that the page sends has
-a handler in `ui.py`, every setting name is in `store.SETTING_NAMES`, and both
-sides use the same message handler name.
 
 The screen saver installer is tested on a temporary home folder: install,
 update, a foreign saver that must not be overwritten, and a missing saver
 bundle.
+
+The JavaScript page is checked with `node --check`. The Objective-C screen
+saver is built only on macOS.
 
 ## Testing on Linux
 
@@ -257,8 +253,8 @@ This compiles the Python files, runs the tests, checks the JavaScript with
 `node --check` when Node is installed, and checks the shell scripts. It works
 from any folder.
 
-On Linux, `python3 -m lively.main` stops with a clear message: LiveMac needs
-macOS 13 or later. It does not show a traceback.
+On Linux, the binary stops with a clear message: LiveMac needs macOS 13 or
+later. It does not show a traceback.
 
 ## Command line tools
 

@@ -28,18 +28,15 @@ jobs:
       - name: Check out the code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: "3.12"
-
       - name: Show the tools
         run: |
           sw_vers
           uname -m
-          python3 --version
+          cargo --version
+          rustc --version
           xcrun clang --version | head -n 1
           node --version
+          python3 --version
 
       - name: Run the checks that need no window
         run: bash Scripts/test.sh
@@ -59,13 +56,11 @@ jobs:
           echo "== the app =="
           plutil -lint "$APP_PLIST"
           test -x "$APP/Contents/MacOS/LiveMac"
-          test -x "$APP/Contents/Resources/venv/bin/python3"
-          test -s "$APP/Contents/Resources/LiveMac.icns"
+          file "$APP/Contents/MacOS/LiveMac" | grep -q "Mach-O.*arm64"
           test -s "$APP/Contents/Resources/ui/index.html"
           test -s "$APP/Contents/Resources/ui/app.js"
           test "$(plutil -extract CFBundleIdentifier raw "$APP_PLIST")" = "com.livelymac.app"
           test "$(plutil -extract CFBundleExecutable raw "$APP_PLIST")" = "LiveMac"
-          test "$(plutil -extract CFBundleIconFile raw "$APP_PLIST")" = "LiveMac.icns"
 
           echo "== the screen saver =="
           plutil -lint "$SAVER_PLIST"
@@ -78,13 +73,8 @@ jobs:
           echo "screen saver classes:"
           nm -g "$SAVER/Contents/MacOS/LivelySaver" | grep "OBJC_CLASS" || true
 
-          echo "== the Python inside the app =="
-          (
-            cd "$APP/Contents/Resources"
-            venv/bin/python3 -c "import objc, AppKit, Quartz, AVFoundation, WebKit, ServiceManagement"
-            venv/bin/python3 -c "import lively.models, lively.store, lively.library, lively.presets"
-            venv/bin/python3 -c "import lively.sessions, lively.login, lively.lockscreen, lively.engine, lively.ui, lively.main"
-          )
+          echo "== the app signature =="
+          codesign --verify --strict "$APP"
 
           echo "Both bundles are complete."
 

@@ -43,8 +43,8 @@ static CGColorRef LivelyColor(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
     return CGColorCreateGenericRGB(r, g, b, a);
 }
 
-// The same rule as public_host() in App/lively/models.py: a wallpaper must not
-// load a local or private address, on the lock screen as well.
+// The same rule as public_host() in src/models.rs: a wallpaper must not load a
+// local or private address, on the lock screen as well.
 static BOOL LivelyPublicHost(NSString *host) {
     if (![host isKindOfClass:[NSString class]]) return NO;
     NSString *name = [[host lowercaseString] stringByTrimmingCharactersInSet:
@@ -66,6 +66,34 @@ static BOOL LivelyPublicHost(NSString *host) {
     // An address literal is not a name.  A host name never holds a colon.
     if (ipv4 || [name containsString:@":"]) return NO;
     return YES;
+}
+
+// The folder a local web page may read, as in library::read_root().
+static NSString *LivelyReadRoot(NSString *media) {
+    NSString *folder = [media stringByDeletingLastPathComponent];
+    if (folder.length == 0) return media;
+    NSArray *manifests = @[@"project.json", @"LivelyInfo.json", @"livelyinfo.json"];
+    NSFileManager *files = [NSFileManager defaultManager];
+    for (int step = 0; step < 4; step++) {
+        NSString *parent = [folder stringByDeletingLastPathComponent];
+        if (parent.length == 0 || [parent isEqualToString:folder]) break;
+        BOOL found = NO;
+        for (NSString *name in manifests) {
+            if ([files fileExistsAtPath:[parent stringByAppendingPathComponent:name]]) {
+                found = YES;
+                break;
+            }
+        }
+        if (!found) break;
+        folder = parent;
+    }
+    return folder;
+}
+
+static BOOL LivelyIsFile(NSString *path) {
+    if (![path isKindOfClass:[NSString class]] || path.length == 0) return NO;
+    BOOL isDir = NO;
+    return [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir] && !isDir;
 }
 
 #pragma mark - Presets
@@ -408,7 +436,10 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
     } else if ([source hasPrefix:@"https://"]) {
         NSURL *url = [NSURL URLWithString:source];
         // A local or private address is refused, as the app refuses it.
-        if (url && LivelyPublicHost(url.host)) {
+        // A link with a user name, a password or another port is refused too.
+        BOOL plainPort = url.port == nil || [url.port isEqualToNumber:@443];
+        if (url && url.user == nil && url.password == nil && plainPort
+            && LivelyPublicHost(url.host)) {
             [self showWeb:url mute:mute];
         } else {
             [self showPreset:@"aurora"];
@@ -427,8 +458,11 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
         } else {
             [self showImage:[NSURL fileURLWithPath:source] fit:fit];
         }
-    } else {
+    } else if (LivelyIsFile(source)) {
         [self showWeb:[NSURL fileURLWithPath:source] mute:mute];
+    } else {
+        // A missing local page shows the default scene, not a white window.
+        [self showPreset:@"aurora"];
     }
 }
 
@@ -530,6 +564,10 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
 }
 
 - (void)showGIF:(NSURL *)url fit:(NSString *)fit {
+    if (!LivelyIsFile(url.path)) {
+        [self showPreset:@"aurora"];
+        return;
+    }
     WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
     configuration.defaultWebpagePreferences.allowsContentJavaScript = NO;
     WKWebView *view = [[WKWebView alloc] initWithFrame:self.bounds configuration:configuration];
@@ -574,7 +612,9 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
     view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     view.underPageBackgroundColor = NSColor.blackColor;
     if (url.isFileURL) {
-        [view loadFileURL:url allowingReadAccessToURL:[url URLByDeletingLastPathComponent]];
+        // A page in a pack subfolder needs to read files at the pack root.
+        [view loadFileURL:url
+            allowingReadAccessToURL:[NSURL fileURLWithPath:LivelyReadRoot(url.path)]];
     } else {
         [view loadRequest:[NSURLRequest requestWithURL:url]];
     }
