@@ -36,8 +36,6 @@ mod docks;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-mod live;
-#[cfg(target_os = "macos")]
 mod settings;
 #[cfg(target_os = "macos")]
 mod util;

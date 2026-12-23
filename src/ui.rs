@@ -828,9 +828,7 @@ impl EngineHooks for EngineHook {
 }
 
 #[derive(Default)]
-struct AppDelegateIvars {
-    state: RefCell<Option<Rc<RefCell<UiShared>>>>,
-}
+struct AppDelegateIvars {}
 
 define_class!(
     // SAFETY:
@@ -849,7 +847,7 @@ define_class!(
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn did_finish_launching(&self, _notification: &NSNotification) {
             let mtm = self.mtm();
-            if let Err(error) = start_app(self, mtm) {
+            if let Err(error) = start_app(mtm) {
                 eprintln!("LiveMac: {error}");
             }
         }
@@ -866,7 +864,7 @@ define_class!(
             _visible: bool,
         ) -> bool {
             // A click on the Dock icon brings the closed library window back.
-            let state = self.ivars().state.borrow().clone();
+            let state = LIVE_STATE.with(|slot| slot.borrow().clone());
             if let Some(state) = state {
                 state.borrow_mut().show();
             }
@@ -914,14 +912,19 @@ impl AppDelegate {
     }
 
     fn with_state(&self, action: impl FnOnce(&mut UiShared)) {
-        let state = self.ivars().state.borrow().clone();
+        let state = LIVE_STATE.with(|slot| slot.borrow().clone());
         if let Some(state) = state {
             action(&mut state.borrow_mut());
         }
     }
 }
 
-fn start_app(delegate: &AppDelegate, mtm: MainThreadMarker) -> Result<(), String> {
+thread_local! {
+    static LIVE_STATE: std::cell::RefCell<Option<Rc<RefCell<UiShared>>>> =
+        std::cell::RefCell::new(None);
+}
+
+fn start_app(mtm: MainThreadMarker) -> Result<(), String> {
     let engine = Rc::new(RefCell::new(WallpaperEngine::new()));
     let store = Rc::new(RefCell::new(WallpaperStore::new(
         None,
@@ -934,9 +937,21 @@ fn start_app(delegate: &AppDelegate, mtm: MainThreadMarker) -> Result<(), String
     }));
     build_library_window(&shared, mtm)?;
     WallpaperEngine::start(&engine, mtm);
-    *delegate.ivars().state.borrow_mut() = Some(shared.clone());
+    LIVE_STATE.with(|slot| *slot.borrow_mut() = Some(shared.clone()));
     shared.borrow_mut().show();
     store.borrow().apply();
+    Ok(())
+}
+
+pub fn start(mtm: MainThreadMarker) -> Result<(), String> {
+    let is_none = LIVE_STATE.with(|slot| slot.borrow().is_none());
+    if is_none {
+        start_app(mtm)?;
+    }
+    let shared = LIVE_STATE.with(|slot| slot.borrow().clone());
+    if let Some(shared) = shared {
+        shared.borrow_mut().show();
+    }
     Ok(())
 }
 

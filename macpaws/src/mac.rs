@@ -166,7 +166,7 @@ define_class!(
         #[unsafe(method(openLiveMac:))]
         fn open_live_mac(&self, _sender: Option<&AnyObject>) {
             let Some(mtm) = MainThreadMarker::new() else { return; };
-            if let Err(err) = crate::live::ui::start(mtm) {
+            if let Err(err) = livelymac::ui::start(mtm) {
                 eprintln!("LiveMac: {err}");
             }
         }
