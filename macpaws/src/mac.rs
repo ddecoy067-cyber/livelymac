@@ -71,8 +71,8 @@ fn watch_quit_signals() {
 
     extern "C" {
         static _dispatch_source_type_signal: c_void;
+        static _dispatch_main_queue: *mut c_void;
         fn signal(signum: i32, handler: usize) -> usize;
-        fn dispatch_get_main_queue() -> *mut c_void;
         fn dispatch_source_create(
             kind: *const c_void,
             handle: usize,
@@ -100,7 +100,7 @@ fn watch_quit_signals() {
                 std::ptr::addr_of!(_dispatch_source_type_signal),
                 signum as usize,
                 0,
-                dispatch_get_main_queue(),
+                _dispatch_main_queue,
             );
             if source.is_null() {
                 continue;
