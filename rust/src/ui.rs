@@ -144,7 +144,7 @@ pub fn reload_bar() {
 
 #[cfg(not(target_os = "macos"))]
 pub fn show_bar() {
-    println!("This build has no floating bar — run `taskbar` to open the panel.");
+    println!("This build has no floating bar — run `macpaws` to open the panel.");
 }
 
 #[cfg(not(target_os = "macos"))]

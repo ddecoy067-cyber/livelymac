@@ -41,8 +41,10 @@ fn current() -> Option<bool> {
     Some(String::from_utf8_lossy(&output.stdout).trim() == "1")
 }
 
-/// Writes the value and restarts the Dock so it takes effect now.
-fn write(value: Option<bool>) {
+/// Writes the value and restarts the Dock so it takes effect now. Returns
+/// false when `defaults` exists but refused the write; a missing `defaults`
+/// (Linux, tests) counts as done because there is no Dock to change.
+fn write(value: Option<bool>) -> bool {
     let mut command = Command::new("defaults");
     match value {
         Some(true) => {
@@ -55,8 +57,12 @@ fn write(value: Option<bool>) {
             command.args(["delete", "com.apple.dock", "autohide"]);
         }
     }
-    let _ = command.status();
+    let written = match command.status() {
+        Ok(status) => status.success(),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    };
     let _ = Command::new("killall").arg("Dock").status();
+    written
 }
 
 fn saved() -> Option<String> {
@@ -130,8 +136,10 @@ pub fn restore() {
         "0" => Some(false),
         _ => None,
     };
-    if current() != value {
-        write(value);
+    if current() != value && !write(value) {
+        // The Dock could not be put back. Keep the backup, so the next launch
+        // or `dock restore` tries again instead of leaving it hidden for good.
+        return;
     }
     let _ = fs::remove_file(backup_path());
     let _ = fs::remove_file(backup_path().with_extension("tmp"));

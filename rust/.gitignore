@@ -1,4 +1,5 @@
 /target
+MacPaws.app
 TaskBar.app
 .DS_Store
 *.o

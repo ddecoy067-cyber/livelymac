@@ -468,6 +468,36 @@ impl Dock {
         self.glow_strength = sane(self.glow_strength, 0.0, 3.0, 1.0);
     }
 
+    /// Sets one layout value from a finite number, clamped to the same range
+    /// `tidy` uses. Returns the stored value, or `None` for an unknown key.
+    pub fn set_layout(&mut self, key: &str, value: f64) -> Option<f64> {
+        let (field, low, high) = match key {
+            "height" => (&mut self.height, 40.0, 200.0),
+            "width" => (&mut self.width_fraction, 0.1, 1.0),
+            "item" => (&mut self.item_size, 16.0, 96.0),
+            "spacing" => (&mut self.item_spacing, 0.0, 40.0),
+            "corner" => (&mut self.corner_radius, 0.0, 40.0),
+            "margin" => (&mut self.margin, 0.0, 120.0),
+            _ => return None,
+        };
+        *field = sane(value, low, high, *field);
+        Some(*field)
+    }
+
+    /// Sets one numeric style value, clamped like `tidy`. Returns the stored
+    /// value, or `None` for a key that is not a number.
+    pub fn set_style_number(&mut self, key: &str, value: f64) -> Option<f64> {
+        let (field, low, high) = match key {
+            "angle" => (&mut self.gradient_angle, -360.0, 360.0),
+            "opacity" => (&mut self.opacity, 0.0, 1.0),
+            "labelsize" => (&mut self.label_size, 6.0, 20.0),
+            "glowstrength" => (&mut self.glow_strength, 0.0, 3.0),
+            _ => return None,
+        };
+        *field = sane(value, low, high, *field);
+        Some(*field)
+    }
+
     /// The dock's size on screen, from the screen's usable width and height.
     pub fn size(&self, screen: (f64, f64)) -> (f64, f64) {
         match self.edge {
@@ -652,6 +682,18 @@ impl Config {
         } else {
             self.hover_opacity = self.hover_opacity.clamp(0.0, 1.0);
         }
+        // Main bar geometry: a hand-edited or imported file must not be able to
+        // give the bar a negative or enormous size.
+        self.bar_height = sane(self.bar_height, 40.0, 200.0, 68.0);
+        self.width_fraction = sane(self.width_fraction, 0.1, 1.0, 0.56);
+        self.corner_radius = sane(self.corner_radius, 0.0, 40.0, 22.0);
+        self.item_size = sane(self.item_size, 16.0, 96.0, 42.0);
+        self.item_spacing = sane(self.item_spacing, 0.0, 40.0, 10.0);
+        self.margin = sane(self.margin, 0.0, 200.0, 20.0);
+        self.gradient_angle = sane(self.gradient_angle, -360.0, 360.0, 120.0);
+        self.glow_strength = sane(self.glow_strength, 0.0, 3.0, 1.0);
+        self.label_size = sane(self.label_size, 6.0, 20.0, 9.0);
+        self.hide_delay = sane(self.hide_delay, 0.0, 10.0, 0.25);
         // A dock with no name cannot be addressed by a command, so name it.
         for (index, dock) in self.docks.iter_mut().enumerate() {
             dock.tidy();

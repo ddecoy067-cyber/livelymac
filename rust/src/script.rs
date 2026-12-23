@@ -258,7 +258,7 @@ pub const SPECS: [Spec; 77] = [
     Spec {
         name: "plugins",
         usage: "plugins",
-        summary: "external `taskbar-*` commands found on PATH",
+        summary: "external `macpaws-*` commands found on PATH",
     },
     Spec {
         name: "doctor",
@@ -627,6 +627,12 @@ pub fn run(line: &str) -> String {
     // when it was asked for; it must not leak into the next one (a left-over
     // flag made `macpaws --exec` stop at once after a cancel in the panel).
     crate::cancel::reset();
+    run_inner(line)
+}
+
+/// The body of `run` for an alias expansion: it keeps the cancel flag, so a
+/// cancel asked for during an alias is not forgotten when the alias expands.
+fn run_inner(line: &str) -> String {
     let line = expand_variables(line);
     let commands = match parse(&line) {
         Ok(commands) => commands,
@@ -680,7 +686,7 @@ fn execute(command: &Invocation<'_>) -> Result<String, String> {
         } else {
             format!("{} {}", expanded, args.join(" "))
         };
-        let result = run(&full);
+        let result = run_inner(&full);
         EXPANDING.with(|set| {
             set.borrow_mut().remove(&name);
         });
@@ -786,7 +792,7 @@ fn execute(command: &Invocation<'_>) -> Result<String, String> {
         "import" => import_config(args),
         "preset" | "theme" => preset(args),
         other => {
-            // Plugin fallback: an executable named `taskbar-<name>` on PATH.
+            // Plugin fallback: an executable named `macpaws-<name>` on PATH.
             if let Some(result) = run_plugin(other, args) {
                 return result;
             }
@@ -1112,23 +1118,12 @@ fn search(args: &[&str]) -> Result<String, String> {
         return Err("search needs some words".to_string());
     }
     let query = args.join(" ");
-    let link = format!("https://www.google.com/search?q={}", url_encode(&query));
+    let link = format!(
+        "https://www.google.com/search?q={}",
+        sys::url_encode(&query)
+    );
     sys::sys().open_url(&link);
     Ok(format!("↗ searched for “{query}”"))
-}
-
-fn url_encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char)
-            }
-            b' ' => out.push('+'),
-            other => out.push_str(&format!("%{other:02X}")),
-        }
-    }
-    out
 }
 
 // MARK: - Notes
@@ -1143,9 +1138,7 @@ fn note(args: &[&str]) -> Result<String, String> {
         return Err("note needs some text — try `note buy milk`".to_string());
     }
     let path = notes_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
+    let _ = store::ensure_config_dir();
     let stamp = Command::new("date")
         .args(["+%Y-%m-%d %H:%M"])
         .output()
@@ -1377,10 +1370,13 @@ fn format_number(value: f64) -> String {
 }
 
 /// Tiny recursive-descent arithmetic: + - * / % ^ and parentheses.
+/// Deepest nesting `calc` accepts, so a long line cannot overflow the stack.
+const CALC_MAX_DEPTH: usize = 64;
+
 fn evaluate(expr: &str) -> Option<f64> {
     let tokens = tokenize_expr(expr)?;
     let mut pos = 0;
-    let value = parse_expr(&tokens, &mut pos)?;
+    let value = parse_expr(&tokens, &mut pos, 0)?;
     if pos != tokens.len() {
         return None;
     }
@@ -1431,12 +1427,15 @@ fn tokenize_expr(expr: &str) -> Option<Vec<Tok>> {
     Some(tokens)
 }
 
-fn parse_expr(tokens: &[Tok], pos: &mut usize) -> Option<f64> {
-    let mut value = parse_term(tokens, pos)?;
+fn parse_expr(tokens: &[Tok], pos: &mut usize, depth: usize) -> Option<f64> {
+    if depth > CALC_MAX_DEPTH {
+        return None;
+    }
+    let mut value = parse_term(tokens, pos, depth)?;
     while let Some(Tok::Op(op)) = tokens.get(*pos) {
         if *op == '+' || *op == '-' {
             *pos += 1;
-            let rhs = parse_term(tokens, pos)?;
+            let rhs = parse_term(tokens, pos, depth)?;
             if *op == '+' {
                 value += rhs;
             } else {
@@ -1449,17 +1448,17 @@ fn parse_expr(tokens: &[Tok], pos: &mut usize) -> Option<f64> {
     Some(value)
 }
 
-fn parse_term(tokens: &[Tok], pos: &mut usize) -> Option<f64> {
-    let mut value = parse_power(tokens, pos)?;
+fn parse_term(tokens: &[Tok], pos: &mut usize, depth: usize) -> Option<f64> {
+    let mut value = parse_power(tokens, pos, depth)?;
     while let Some(Tok::Op(op)) = tokens.get(*pos) {
         match op {
             '*' => {
                 *pos += 1;
-                value *= parse_power(tokens, pos)?;
+                value *= parse_power(tokens, pos, depth)?;
             }
             '/' => {
                 *pos += 1;
-                let rhs = parse_power(tokens, pos)?;
+                let rhs = parse_power(tokens, pos, depth)?;
                 if rhs == 0.0 {
                     return None;
                 }
@@ -1467,7 +1466,7 @@ fn parse_term(tokens: &[Tok], pos: &mut usize) -> Option<f64> {
             }
             '%' => {
                 *pos += 1;
-                let rhs = parse_power(tokens, pos)?;
+                let rhs = parse_power(tokens, pos, depth)?;
                 if rhs == 0.0 {
                     return None;
                 }
@@ -1479,28 +1478,31 @@ fn parse_term(tokens: &[Tok], pos: &mut usize) -> Option<f64> {
     Some(value)
 }
 
-fn parse_power(tokens: &[Tok], pos: &mut usize) -> Option<f64> {
-    let base = parse_unary(tokens, pos)?;
+fn parse_power(tokens: &[Tok], pos: &mut usize, depth: usize) -> Option<f64> {
+    if depth > CALC_MAX_DEPTH {
+        return None;
+    }
+    let base = parse_unary(tokens, pos, depth)?;
     if let Some(Tok::Op('^')) = tokens.get(*pos) {
         *pos += 1;
-        let exp = parse_power(tokens, pos)?;
+        let exp = parse_power(tokens, pos, depth + 1)?;
         return Some(base.powf(exp));
     }
     Some(base)
 }
 
-fn parse_unary(tokens: &[Tok], pos: &mut usize) -> Option<f64> {
+fn parse_unary(tokens: &[Tok], pos: &mut usize, depth: usize) -> Option<f64> {
     if let Some(Tok::Op('-')) = tokens.get(*pos) {
         *pos += 1;
-        return Some(-parse_primary(tokens, pos)?);
+        return Some(-parse_primary(tokens, pos, depth)?);
     }
     if let Some(Tok::Op('+')) = tokens.get(*pos) {
         *pos += 1;
     }
-    parse_primary(tokens, pos)
+    parse_primary(tokens, pos, depth)
 }
 
-fn parse_primary(tokens: &[Tok], pos: &mut usize) -> Option<f64> {
+fn parse_primary(tokens: &[Tok], pos: &mut usize, depth: usize) -> Option<f64> {
     match tokens.get(*pos)? {
         Tok::Num(value) => {
             let value = *value;
@@ -1509,7 +1511,7 @@ fn parse_primary(tokens: &[Tok], pos: &mut usize) -> Option<f64> {
         }
         Tok::LParen => {
             *pos += 1;
-            let value = parse_expr(tokens, pos)?;
+            let value = parse_expr(tokens, pos, depth + 1)?;
             if !matches!(tokens.get(*pos), Some(Tok::RParen)) {
                 return None;
             }
@@ -1602,9 +1604,7 @@ fn read_todos() -> Vec<String> {
 
 fn write_todos(items: &[String]) {
     let path = todo_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
+    let _ = store::ensure_config_dir();
     let body = items.join("\n");
     let _ = std::fs::write(
         &path,
@@ -1724,9 +1724,7 @@ pub fn record_history(line: &str) {
         return;
     }
     let path = history_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
+    let _ = store::ensure_config_dir();
     let mut entries: Vec<String> = std::fs::read_to_string(&path)
         .unwrap_or_default()
         .lines()
@@ -1909,7 +1907,7 @@ fn on_path(name: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)
             .map(|directory| directory.join(name))
-            .find(|candidate| candidate.is_file())
+            .find(|candidate| sys::executable(candidate))
     })
 }
 
@@ -1927,7 +1925,7 @@ fn plugins_text() -> String {
                 .filter_map(|entry| {
                     let name = entry.file_name().to_string_lossy().to_string();
                     let stem = name.strip_prefix("macpaws-")?;
-                    if entry.path().is_file() {
+                    if sys::executable(&entry.path()) {
                         Some(stem.to_string())
                     } else {
                         None
@@ -1939,7 +1937,7 @@ fn plugins_text() -> String {
     names.sort();
     names.dedup();
     if names.is_empty() {
-        return "no plugins found — put an executable named `taskbar-foo` on $PATH".to_string();
+        return "no plugins found — put an executable named `macpaws-foo` on $PATH".to_string();
     }
     names.join("\n")
 }
@@ -2003,11 +2001,26 @@ fn diagnostics_text() -> String {
     body.push_str("\n\n--- validate ---\n");
     body.push_str(&validate_config());
     body.push_str("\n\n--- config ---\n");
-    body.push_str(&std::fs::read_to_string(store::config_path()).unwrap_or_default());
-    if std::fs::create_dir_all(store::config_dir()).is_ok() {
+    let text = std::fs::read_to_string(store::config_path()).unwrap_or_default();
+    body.push_str(&redacted_config(&text));
+    if store::ensure_config_dir().is_ok() {
         let _ = std::fs::write(&path, body);
     }
     format!("diagnostics written to {}", path.display())
+}
+
+/// Config text for a diagnostics file. Barscript variables can hold tokens or
+/// passwords, so their values are hidden before the file is written.
+fn redacted_config(text: &str) -> String {
+    let Ok(mut config) = serde_json::from_str::<crate::config::Config>(text) else {
+        return "(config.json is not valid JSON; `validate` says why)".to_string();
+    };
+    for variable in &mut config.variables {
+        if !variable.value.is_empty() {
+            variable.value = "***".to_string();
+        }
+    }
+    serde_json::to_string_pretty(&config).unwrap_or_default()
 }
 
 // MARK: - Extra docks
@@ -2125,7 +2138,11 @@ fn docks_command(args: &[&str]) -> Result<String, String> {
                         .to_string(),
                 );
             };
-            let Some(value) = args.get(3).and_then(|text| text.parse::<f64>().ok()) else {
+            let Some(value) = args
+                .get(3)
+                .and_then(|text| text.parse::<f64>().ok())
+                .filter(|value| value.is_finite())
+            else {
                 return Err("docks layout needs a number".to_string());
             };
             if !matches!(
@@ -2136,19 +2153,20 @@ fn docks_command(args: &[&str]) -> Result<String, String> {
                     "`{key}` is not a layout key — height, width, item, spacing, corner, margin"
                 ));
             }
-            let applied = store::update_dock(&label, |dock| match key.as_str() {
-                "height" => dock.height = value,
-                "width" => dock.width_fraction = value,
-                "item" => dock.item_size = value,
-                "spacing" => dock.item_spacing = value,
-                "corner" => dock.corner_radius = value,
-                _ => dock.margin = value,
+            let mut stored: Option<f64> = None;
+            let found = store::update_dock(&label, |dock| {
+                stored = dock.set_layout(&key, value);
             });
-            if !applied {
+            if !found {
                 return Err(format!("no dock called `{label}` — try `docks`"));
             }
+            let Some(stored) = stored else {
+                return Err(format!(
+                    "`{key}` is not a layout key — height, width, item, spacing, corner, margin"
+                ));
+            };
             ui::reload_bar();
-            Ok(format!("`{label}` {key} = {value}"))
+            Ok(format!("`{label}` {key} = {stored}"))
         }
         "shortcut" | "key" => {
             let Some(label) = name else {
@@ -2206,11 +2224,16 @@ fn docks_command(args: &[&str]) -> Result<String, String> {
                     "`{key}` is not a style key — background, color, start, end, angle, opacity, labels, labelSize, glow, glowStrength, border"
                 ));
             }
-            let number = value.parse::<f64>().ok();
+            // NaN and infinity cannot be saved to JSON, so they are not numbers here.
+            let number = value
+                .parse::<f64>()
+                .ok()
+                .filter(|number| number.is_finite());
             let flag = matches!(
                 value.to_ascii_lowercase().as_str(),
                 "on" | "true" | "1" | "yes"
             );
+            let mut stored: Option<String> = None;
             let applied = store::update_dock(&label, |dock| match key.as_str() {
                 "background" => {
                     dock.background = match value.to_ascii_lowercase().as_str() {
@@ -2223,19 +2246,20 @@ fn docks_command(args: &[&str]) -> Result<String, String> {
                 "color" | "colour" => dock.color_hex = value.clone(),
                 "start" => dock.gradient_start = value.clone(),
                 "end" => dock.gradient_end = value.clone(),
-                "angle" => dock.gradient_angle = number.unwrap_or(dock.gradient_angle),
-                "opacity" => dock.opacity = number.unwrap_or(dock.opacity),
+                "angle" | "opacity" | "labelsize" | "glowstrength" => {
+                    if let Some(applied) = number.and_then(|n| dock.set_style_number(&key, n)) {
+                        stored = Some(format_number(applied));
+                    }
+                }
                 "labels" => dock.show_labels = flag,
-                "labelsize" => dock.label_size = number.unwrap_or(dock.label_size),
                 "glow" => dock.glow = flag,
-                "glowstrength" => dock.glow_strength = number.unwrap_or(dock.glow_strength),
                 _ => dock.border = flag,
             });
             if !applied {
                 return Err(format!("no dock called `{label}` — try `docks`"));
             }
             ui::reload_bar();
-            Ok(format!("`{label}` {key} = {value}"))
+            Ok(format!("`{label}` {key} = {}", stored.unwrap_or(value)))
         }
         "show" | "hide" => {
             let Some(label) = name else {
@@ -2370,12 +2394,17 @@ fn validate_config() -> String {
     }
 }
 
-/// How long a `taskbar-*` plugin may run. The panel runs a line on a worker, so
+/// How long a `macpaws-*` plugin may run. The panel runs a line on a worker, so
 /// a stuck plugin no longer freezes it, and the user can cancel it sooner; the
 /// hard limit only catches a plugin nobody is watching.
 const PLUGIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn run_plugin(name: &str, args: &[&str]) -> Option<Result<String, String>> {
+    // A plugin name is a command word: it must not add path separators or walk
+    // out of the PATH directories.
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+        return None;
+    }
     let binary = format!("macpaws-{name}");
     let path = on_path(&binary)?;
 
@@ -2393,7 +2422,7 @@ fn run_plugin(name: &str, args: &[&str]) -> Option<Result<String, String>> {
         .env_clear()
         .env("PATH", path_var)
         .current_dir(std::env::temp_dir());
-    if let Ok(home) = std::env::var("HOME") {
+    if let Some(home) = std::env::var_os("HOME") {
         command.env("HOME", home);
     }
     match log.as_ref().and_then(|(_, file)| file.try_clone().ok()) {
@@ -2481,15 +2510,40 @@ fn xorshift64(state: &mut u64) -> u64 {
     *state
 }
 
-/// Seed from the clock + a counter so repeated calls differ.
+/// A random 64-bit seed, taken from the OS generator (`/dev/urandom`) when it
+/// can be read so values such as `uuid` output cannot be predicted from the
+/// clock. The clock and a counter are only a fallback. `| 1` keeps the
+/// xorshift state non-zero.
 fn random_seed() -> u64 {
+    use std::io::Read;
     use std::sync::atomic::{AtomicU64, Ordering};
+    let mut bytes = [0u8; 8];
+    if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
+        if file.read_exact(&mut bytes).is_ok() {
+            return u64::from_le_bytes(bytes) | 1;
+        }
+    }
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0)
         .wrapping_add(COUNTER.fetch_add(1, Ordering::Relaxed))
+        | 1
+}
+
+/// Fills `bytes` with random data, from the OS generator when possible.
+fn fill_random(bytes: &mut [u8]) {
+    use std::io::Read;
+    if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
+        if file.read_exact(bytes).is_ok() {
+            return;
+        }
+    }
+    let mut state = random_seed();
+    for byte in bytes.iter_mut() {
+        *byte = xorshift64(&mut state) as u8;
+    }
 }
 
 fn random_text(args: &[&str]) -> String {
@@ -2528,14 +2582,8 @@ fn random_text(args: &[&str]) -> String {
 
 fn uuid_text() -> String {
     // Build a v4-shaped id from random bits.
-    let mut state = random_seed();
     let mut bytes = [0u8; 16];
-    for chunk in bytes.chunks_mut(8) {
-        let v = xorshift64(&mut state);
-        for (i, b) in chunk.iter_mut().enumerate() {
-            *b = ((v >> (i * 8)) & 0xff) as u8;
-        }
-    }
+    fill_random(&mut bytes);
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     format!(
@@ -2584,29 +2632,52 @@ fn base64_decode(text: &str) -> Result<String, String> {
             b'0'..=b'9' => Some(c - b'0' + 52),
             b'+' => Some(62),
             b'/' => Some(63),
-            b'=' => Some(0),
             _ => None,
         }
     }
     let input: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if input.len() % 4 != 0 {
+    if input.is_empty() || input.len() % 4 != 0 {
         return Err("base64 input length must be a multiple of 4".to_string());
     }
+    let chunks = input.len() / 4;
     let mut out: Vec<u8> = Vec::new();
-    for chunk in input.chunks(4) {
+    for (index, chunk) in input.chunks(4).enumerate() {
+        let last = index + 1 == chunks;
+        let pad = if chunk[2] == b'=' && chunk[3] == b'=' {
+            2
+        } else if chunk[3] == b'=' {
+            1
+        } else {
+            0
+        };
+        if pad > 0 && !last {
+            return Err("base64 padding is only allowed at the end".to_string());
+        }
+        let data = &chunk[..4 - pad];
+        if data.contains(&b'=') {
+            return Err("invalid base64 padding".to_string());
+        }
         let v = [
-            val(chunk[0]).ok_or("invalid base64 character")?,
-            val(chunk[1]).ok_or("invalid base64 character")?,
-            val(chunk[2]).ok_or("invalid base64 character")?,
-            val(chunk[3]).ok_or("invalid base64 character")?,
+            val(data[0]).ok_or("invalid base64 character")?,
+            val(data[1]).ok_or("invalid base64 character")?,
+            if pad == 2 {
+                0
+            } else {
+                val(data[2]).ok_or("invalid base64 character")?
+            },
+            if pad >= 1 {
+                0
+            } else {
+                val(data[3]).ok_or("invalid base64 character")?
+            },
         ];
         let n =
             ((v[0] as u32) << 18) | ((v[1] as u32) << 12) | ((v[2] as u32) << 6) | (v[3] as u32);
         out.push((n >> 16) as u8);
-        if chunk[2] != b'=' {
+        if pad < 2 {
             out.push(((n >> 8) & 0xff) as u8);
         }
-        if chunk[3] != b'=' {
+        if pad == 0 {
             out.push((n & 0xff) as u8);
         }
     }
@@ -2619,7 +2690,12 @@ fn base64_command(args: &[&str]) -> Result<String, String> {
         .copied()
         .unwrap_or("encode")
         .to_ascii_lowercase();
-    let text = args[1..].join(" ");
+    // `base64` with no words must answer, not panic on an empty slice.
+    let text = if args.len() > 1 {
+        args[1..].join(" ")
+    } else {
+        String::new()
+    };
     match action.as_str() {
         "encode" | "enc" | "e" => {
             if text.is_empty() {
@@ -2766,9 +2842,13 @@ fn import_config(args: &[&str]) -> Result<String, String> {
         return Err("import needs a path — try `import /tmp/config.json`".to_string());
     };
     let text = std::fs::read_to_string(path).map_err(|e| format!("couldn't read `{path}`: {e}"))?;
-    // Validate it parses first.
-    let _: crate::config::Config = serde_json::from_str(&text)
+    // Parse first, so an imported file becomes a clean config with defaults
+    // filled in and values kept in range.
+    let mut config: crate::config::Config = serde_json::from_str(&text)
         .map_err(|e| format!("`{path}` is not valid config JSON: {e}"))?;
+    config.migrate();
+    let text = serde_json::to_string_pretty(&config)
+        .map_err(|e| format!("couldn't prepare the imported config: {e}"))?;
     // Keep a copy of the current config before overwriting it.
     let _ = backup(&[]);
     store::write_config_file(&text).map_err(|e| format!("couldn't write config: {e}"))?;
@@ -2807,6 +2887,7 @@ fn backup(args: &[&str]) -> Result<String, String> {
         ));
     }
     let dir = backups_dir();
+    let _ = store::ensure_config_dir();
     let _ = std::fs::create_dir_all(&dir);
     let source = store::config_path();
     let target = dir.join(format!("{name}.json"));
@@ -2895,9 +2976,13 @@ fn restore(args: &[&str]) -> Result<String, String> {
     let target = backups_dir().join(format!("{name}.json"));
     let text = std::fs::read_to_string(&target)
         .map_err(|_| format!("no backup called `{name}` — try `backups`"))?;
-    // Validate JSON.
-    let _: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("backup is corrupt: {e}"))?;
+    // A backup must be a real config, not just any JSON: a wrong file would
+    // replace the settings with something the app cannot load.
+    let mut config: crate::config::Config = serde_json::from_str(&text)
+        .map_err(|e| format!("backup `{name}` is not a valid config: {e}"))?;
+    config.migrate();
+    let text = serde_json::to_string_pretty(&config)
+        .map_err(|e| format!("backup `{name}` cannot be saved: {e}"))?;
     // Keep a copy of the current config before overwriting it.
     let _ = backup(&[]);
     store::write_config_file(&text).map_err(|e| format!("couldn't restore: {e}"))?;
@@ -3022,6 +3107,58 @@ mod tests {
     fn calc_evaluates_arithmetic() {
         assert_eq!(calc(&["2*(3+4)"]).unwrap(), "= 14");
         assert!(calc(&["1/0"]).is_err());
+    }
+
+    #[test]
+    fn calc_handles_deep_nesting_without_crashing() {
+        let deep = format!("{}1{}", "(".repeat(500), ")".repeat(500));
+        assert!(calc(&[deep.as_str()]).is_err());
+        let powers = "2^".repeat(500) + "2";
+        assert!(calc(&[powers.as_str()]).is_err());
+        assert_eq!(calc(&["2^3^2"]).unwrap(), "= 512");
+    }
+
+    #[test]
+    fn random_values_are_well_formed() {
+        let id = uuid_text();
+        assert_eq!(id.len(), 36);
+        let parts: Vec<usize> = id.split('-').map(str::len).collect();
+        assert_eq!(parts, vec![8, 4, 4, 4, 12]);
+        assert!(id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
+        assert_eq!(&id[14..15], "4", "not a version 4 uuid: {id}");
+        assert!(matches!(&id[19..20], "8" | "9" | "a" | "b"));
+        assert_ne!(uuid_text(), id);
+        let word = random_text(&["str", "16"]);
+        assert_eq!(word.chars().count(), 16);
+        assert!(word.chars().all(|c| c.is_ascii_alphanumeric()));
+    }
+
+    #[test]
+    fn docks_layout_and_style_clamp_live_values() {
+        let _guard = store::test_lock();
+        store::update(|config| config.docks.clear());
+        let _ = execute(&parse("docks add bottom Main").unwrap()[0]);
+        let out = execute(&parse("docks layout Main height 100000").unwrap()[0]).unwrap();
+        assert!(out.contains("= 200"), "{out}");
+        let _ = execute(&parse("docks style Main opacity 7").unwrap()[0]);
+        let _ = execute(&parse("docks style Main angle -1000").unwrap()[0]);
+        let dock = store::with_config(|config| config.docks[0].clone());
+        assert_eq!(dock.height, 200.0);
+        assert_eq!(dock.opacity, 1.0);
+        assert_eq!(dock.gradient_angle, -360.0);
+        store::update(|config| config.docks.clear());
+    }
+
+    #[test]
+    fn base64_handles_no_words_and_rejects_bad_padding() {
+        // `base64` with no words must answer with an error, not panic.
+        assert!(base64_command(&[]).is_err());
+        assert_eq!(base64_command(&["encode", "hi"]).unwrap(), "aGk=");
+        assert_eq!(base64_command(&["decode", "aGk="]).unwrap(), "hi");
+        // Padding used as data or in the middle of the text is not valid.
+        assert!(base64_command(&["decode", "===="]).is_err());
+        assert!(base64_command(&["decode", "aG=k"]).is_err());
+        assert!(base64_command(&["decode", "aGk=aGk="]).is_err());
     }
 
     #[test]
@@ -3180,6 +3317,16 @@ mod tests {
         dock.tidy();
         assert_eq!(dock.height, 200.0, "height was not clamped");
         assert_eq!(dock.size((1000.0, 800.0)), (200.0, 400.0));
+    }
+
+    #[test]
+    fn restore_rejects_a_backup_that_is_not_a_config() {
+        let _guard = store::test_lock();
+        let dir = backups_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notconfig.json"), "[1, 2, 3]").unwrap();
+        assert!(restore(&["notconfig"]).is_err());
+        let _ = std::fs::remove_file(dir.join("notconfig.json"));
     }
 
     #[test]

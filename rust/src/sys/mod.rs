@@ -265,14 +265,30 @@ pub fn shell(script: &str) -> Result<String, String> {
     Ok(text)
 }
 
-/// True when the program is on `PATH`.
+/// True when `path` is a regular file this user is allowed to run.
+pub fn executable(path: &std::path::Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// True when the program is on `PATH` and can be run.
 pub fn have(program: &str) -> bool {
     std::env::var_os("PATH")
         .map(|paths| {
-            std::env::split_paths(&paths).any(|directory| {
-                let candidate = directory.join(program);
-                candidate.is_file()
-            })
+            std::env::split_paths(&paths).any(|directory| executable(&directory.join(program)))
         })
         .unwrap_or(false)
 }
@@ -286,9 +302,25 @@ pub fn truncate(mut text: String, limit: usize) -> String {
     text
 }
 
+/// Percent-encodes text for a URL query or path. Only the unreserved
+/// characters stay as they are; a space becomes `+`.
+pub fn url_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            b' ' => out.push('+'),
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
 /// Current weather for a place, via wttr.in (needs curl and a network).
 pub fn weather(city: &str) -> Result<String, String> {
-    let target = city.trim().replace(' ', "+");
+    let target = url_encode(city.trim());
     let url = if target.is_empty() {
         "https://wttr.in/?format=3".to_string()
     } else {
@@ -335,5 +367,28 @@ mod tests {
         }
         let _ = std::fs::remove_file(first);
         let _ = std::fs::remove_file(second);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_runnable_files_count_as_programs() {
+        use std::os::unix::fs::PermissionsExt;
+        let (path, _) = private_temp("taskbar-exec-test").unwrap();
+        assert!(
+            !executable(&path),
+            "a private data file counted as runnable"
+        );
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(
+            executable(&path),
+            "an executable file did not count as runnable"
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn url_encode_keeps_url_characters_in_place() {
+        assert_eq!(url_encode("New York"), "New+York");
+        assert_eq!(url_encode("a?b#c&d=e"), "a%3Fb%23c%26d%3De");
     }
 }

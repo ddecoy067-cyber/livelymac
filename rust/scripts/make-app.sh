@@ -10,7 +10,7 @@ VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp target/release/taskbar "$APP/Contents/MacOS/MacPaws"
+cp target/release/macpaws "$APP/Contents/MacOS/MacPaws"
 cp Info.plist "$APP/Contents/Info.plist"
 # One version number: the bundle takes it from Cargo.toml.
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" \

@@ -757,7 +757,7 @@ impl BarView {
         } else {
             bar.size.height
         };
-        let cell_size = config.fitted_item_size(length, config.items.len() + running.len());
+        let cell_size = config.fitted_item_size(length, config.items.len() + running.len() + 1);
 
         let mut views: Vec<Retained<BarItemView>> = Vec::new();
         for (index, item) in config.items.iter().enumerate() {

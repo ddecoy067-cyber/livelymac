@@ -26,6 +26,9 @@ static PREVIOUS: Mutex<Option<Config>> = Mutex::new(None);
 // The text is kept because a hand edit can land on a filesystem whose mtime
 // resolution is too coarse to give it a new timestamp.
 static LAST_FILE: Mutex<Option<(SystemTime, String)>> = Mutex::new(None);
+// The mtime of a file that failed to load, so the hot-reload timer does not
+// copy and report the same broken file every second. A new edit retries.
+static BAD_RELOAD: Mutex<Option<SystemTime>> = Mutex::new(None);
 
 pub fn current() -> Config {
     let mut guard = CONFIG.lock().unwrap();
@@ -324,17 +327,6 @@ pub fn set_config_dir_for_tests(dir: Option<PathBuf>) {
     *TEST_CONFIG_DIR_OVERRIDE.lock().unwrap() = dir;
 }
 
-/// Runs `body` with the config directory pointed at `dir`, restoring the
-/// previous setting afterwards.
-#[cfg(test)]
-pub fn with_config_dir<R>(dir: PathBuf, body: impl FnOnce() -> R) -> R {
-    let previous = TEST_CONFIG_DIR_OVERRIDE.lock().unwrap().clone();
-    *TEST_CONFIG_DIR_OVERRIDE.lock().unwrap() = Some(dir);
-    let result = body();
-    *TEST_CONFIG_DIR_OVERRIDE.lock().unwrap() = previous;
-    result
-}
-
 /// One temporary directory per test process: parallel tests share it and none
 /// of them can reach `$HOME`.
 #[cfg(test)]
@@ -371,7 +363,7 @@ pub fn config_path() -> PathBuf {
 /// Creates the config directory, private to this user. It holds the command
 /// history, the notes and any tokens the user put in `variables`, so no other
 /// account on the machine should be able to read it.
-fn ensure_config_dir() -> std::io::Result<()> {
+pub(crate) fn ensure_config_dir() -> std::io::Result<()> {
     let dir = config_dir();
     fs::create_dir_all(&dir)?;
     #[cfg(unix)]
@@ -470,7 +462,16 @@ pub fn reload_if_changed() -> bool {
     if last_seen().is_some_and(|(known, _)| known == mtime) {
         return false;
     }
-    reload()
+    if *BAD_RELOAD.lock().unwrap() == Some(mtime) {
+        return false;
+    }
+    if reload() {
+        *BAD_RELOAD.lock().unwrap() = None;
+        true
+    } else {
+        *BAD_RELOAD.lock().unwrap() = Some(mtime);
+        false
+    }
 }
 
 fn save(config: &Config) {
@@ -536,6 +537,7 @@ pub fn reset_for_tests() {
     *CONFIG.lock().unwrap() = None;
     *PREVIOUS.lock().unwrap() = None;
     *LAST_FILE.lock().unwrap() = None;
+    *BAD_RELOAD.lock().unwrap() = None;
 }
 
 /// Saving normally has nobody to complain to; say it once rather than losing
@@ -914,6 +916,29 @@ mod tests {
         assert!(reload_if_changed());
         assert_eq!(current().opacity, 0.7);
         assert!(!reload_if_changed());
+        set_config_dir_for_tests(None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_broken_edit_is_not_reloaded_again_until_it_changes() {
+        let _guard = test_lock();
+        reset_for_tests();
+        let dir = env::temp_dir().join(format!("taskbar-bad-edit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("config.json"), "{\"opacity\":0.3}").unwrap();
+        set_config_dir_for_tests(Some(dir.clone()));
+        reset_for_tests();
+        reload();
+        fs::write(dir.join("config.json"), "{\"opacity\": ").unwrap();
+        set_mtime(SystemTime::now() + Duration::from_secs(2));
+        assert!(!reload_if_changed(), "a broken file must not reload");
+        assert!(!reload_if_changed(), "the same broken file was tried twice");
+        fs::write(dir.join("config.json"), "{\"opacity\":0.8}").unwrap();
+        set_mtime(SystemTime::now() + Duration::from_secs(4));
+        assert!(reload_if_changed());
+        assert_eq!(current().opacity, 0.8);
         set_config_dir_for_tests(None);
         let _ = fs::remove_dir_all(&dir);
     }

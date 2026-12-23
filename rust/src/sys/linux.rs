@@ -33,14 +33,6 @@ fn failed(program: &str, args: &[&str]) -> Option<String> {
     }
 }
 
-/// The first of these programs that exists.
-fn first_of(candidates: &[&'static str]) -> Option<&'static str> {
-    candidates
-        .iter()
-        .copied()
-        .find(|program| super::have(program))
-}
-
 fn home() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -60,10 +52,10 @@ pub fn open_url(url: &str) -> bool {
     spawn("xdg-open", &[url])
 }
 
-/// A path or a desktop entry id matching `name`.
+/// A command on `PATH` or the full path of a desktop entry matching `name`.
 pub fn find_app(name: &str) -> Option<String> {
     let lower = name.to_ascii_lowercase();
-    if let Some(path) = which(&lower) {
+    if let Some(path) = which(name).or_else(|| which(&lower)) {
         return Some(path);
     }
     let mut directories = vec![
@@ -83,7 +75,7 @@ pub fn find_app(name: &str) -> Option<String> {
             }
             if let Some(display) = desktop_name(&entry.path()) {
                 if display.to_ascii_lowercase() == lower {
-                    return Some(file);
+                    return Some(entry.path().to_string_lossy().to_string());
                 }
             }
         }
@@ -105,20 +97,22 @@ pub fn open_app(name: &str) -> Result<String, String> {
     if Path::new(name).exists() && open_path(name) {
         return Ok(format!("↗ {name}"));
     }
-    if let Some(path) = which(&name.to_ascii_lowercase()) {
-        if spawn(&path, &[]) {
-            return Ok(format!("↗ {name}"));
-        }
-    }
-    if let Some(entry) = find_app(name) {
-        if entry.ends_with(".desktop")
-            && (spawn("gtk-launch", &[entry.trim_end_matches(".desktop")])
-                || spawn("gio", &["launch", &entry])
-                || spawn("xdg-open", &[&entry]))
-        {
-            return Ok(format!("↗ {name}"));
-        }
-        if spawn(&entry, &[]) {
+    if let Some(path) = find_app(name) {
+        if path.to_ascii_lowercase().ends_with(".desktop") {
+            // `gtk-launch` wants the desktop id (the file stem); `gio` and
+            // `xdg-open` want the whole path of the entry file.
+            let id = Path::new(&path)
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or(&path)
+                .to_string();
+            if spawn("gtk-launch", &[&id])
+                || spawn("gio", &["launch", &path])
+                || spawn("xdg-open", &[&path])
+            {
+                return Ok(format!("↗ {name}"));
+            }
+        } else if spawn(&path, &[]) {
             return Ok(format!("↗ {name}"));
         }
     }
@@ -134,7 +128,7 @@ fn which(program: &str) -> Option<String> {
     std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)
             .map(|directory| directory.join(program))
-            .find(|candidate| candidate.is_file())
+            .find(|candidate| super::executable(candidate))
             .map(|candidate| candidate.to_string_lossy().to_string())
     })
 }
@@ -248,18 +242,46 @@ pub fn player(player: &str, action: &str, level: Option<u32>) -> Result<String, 
 
 // MARK: - System
 
-pub fn screenshot(clip: bool) -> Result<String, String> {
-    let stamp = run("date", &["+%Y-%m-%d at %H.%M.%S"]).unwrap_or_else(|| "now".to_string());
-    if clip {
-        let Some(tool) = first_of(&["wl-copy", "xclip"]) else {
-            return Err("copying a screenshot needs `wl-clipboard` or `xclip`".to_string());
-        };
-        if tool == "wl-copy" && spawn("grim", &["-t", "png", "-"]) {
-            return Ok("screenshot copied to the clipboard".to_string());
-        }
-        let _ = tool;
-        return Err("no screenshot tool found — install `grim` or `gnome-screenshot`".to_string());
+/// Puts a screenshot on the clipboard. Only the Wayland pair is wired up:
+/// `grim` draws the PNG to stdout and `wl-copy` reads it from stdin. Without
+/// both, say what is missing instead of claiming success.
+fn screenshot_to_clipboard() -> Result<String, String> {
+    use std::io::Write;
+    if !(super::have("grim") && super::have("wl-copy")) {
+        return Err(
+            "copying a screenshot needs `grim` and `wl-clipboard` (Wayland); \
+             without them, `screenshot` saves a file instead"
+                .to_string(),
+        );
     }
+    let shot = Command::new("grim")
+        .args(["-t", "png", "-"])
+        .output()
+        .map_err(|error| format!("couldn't take a screenshot: {error}"))?;
+    if !shot.status.success() || shot.stdout.is_empty() {
+        return Err("grim could not take a screenshot".to_string());
+    }
+    let mut copy = Command::new("wl-copy")
+        .args(["--type", "image/png"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("couldn't copy the screenshot: {error}"))?;
+    if let Some(mut stdin) = copy.stdin.take() {
+        let _ = stdin.write_all(&shot.stdout);
+    }
+    match copy.wait() {
+        Ok(status) if status.success() => Ok("screenshot copied to the clipboard".to_string()),
+        _ => Err("couldn't copy the screenshot to the clipboard".to_string()),
+    }
+}
+
+pub fn screenshot(clip: bool) -> Result<String, String> {
+    if clip {
+        return screenshot_to_clipboard();
+    }
+    let stamp = run("date", &["+%Y-%m-%d at %H.%M.%S"]).unwrap_or_else(|| "now".to_string());
 
     let pictures = home().join("Pictures");
     let directory = if pictures.is_dir() { pictures } else { home() };
@@ -417,7 +439,7 @@ pub fn shortcut(name: &str) -> Result<String, String> {
     let _ = name;
     Err(
         "`shortcut` is macOS-only — on Linux bind a command in your desktop's shortcut settings: \
-         taskbar --exec \"…\""
+         macpaws --exec \"…\""
             .to_string(),
     )
 }
