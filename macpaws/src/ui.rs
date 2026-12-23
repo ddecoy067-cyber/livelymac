@@ -52,8 +52,10 @@ mod main_thread {
 
     impl Job {
         fn make(job: Option<Box<dyn FnOnce() + Send>>) -> Retained<Self> {
-            let object: Retained<Self> = unsafe { msg_send![Self::alloc(), init] };
-            *object.ivars().job.lock().unwrap() = job;
+            let allocated = Self::alloc().set_ivars(JobIvars {
+                job: Mutex::new(job),
+            });
+            let object: Retained<Self> = unsafe { msg_send![super(allocated), init] };
             object
         }
 

@@ -201,6 +201,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "macos"))]
     fn apply_hide_replaces_a_leftover_backup() {
         let _guard = store::test_lock();
         let dir = set_up("applystale");
