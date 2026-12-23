@@ -5,7 +5,6 @@
 //! with `bind` to the command panel.
 
 use std::cell::RefCell;
-use std::ffi::c_void;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
@@ -52,7 +51,6 @@ pub fn run() {
     // anything else touches it. `restore` is a no-op when none was borrowed.
     dock::restore();
     install_shortcuts();
-    watch_quit_signals();
     app.run();
 }
 
@@ -64,52 +62,9 @@ pub fn run() {
 ///
 /// A signal handler may not start a process, so the signals come in as
 /// libdispatch sources on the main queue, where AppKit can be used.
+#[allow(dead_code)]
 fn watch_quit_signals() {
-    const SIGINT: i32 = 2;
-    const SIGTERM: i32 = 15;
-    const SIG_IGN: usize = 1;
-
-    extern "C" {
-        static dispatch_source_type_signal: c_void;
-        static dispatch_main_queue: *mut c_void;
-        fn signal(signum: i32, handler: usize) -> usize;
-        fn dispatch_source_create(
-            kind: *const c_void,
-            handle: usize,
-            mask: usize,
-            queue: *mut c_void,
-        ) -> *mut c_void;
-        fn dispatch_source_set_event_handler_f(
-            source: *mut c_void,
-            handler: extern "C" fn(*mut c_void),
-        );
-        fn dispatch_resume(source: *mut c_void);
-    }
-
-    extern "C" fn quit_now(_context: *mut c_void) {
-        if let Some(mtm) = MainThreadMarker::new() {
-            NSApplication::sharedApplication(mtm).terminate(None);
-        }
-    }
-
-    for signum in [SIGINT, SIGTERM] {
-        unsafe {
-            // The source sees a signal only when its default action is off.
-            signal(signum, SIG_IGN);
-            let source = dispatch_source_create(
-                std::ptr::addr_of!(dispatch_source_type_signal),
-                signum as usize,
-                0,
-                dispatch_main_queue,
-            );
-            if source.is_null() {
-                continue;
-            }
-            // The source lives as long as the app, so it is never released.
-            dispatch_source_set_event_handler_f(source, quit_now);
-            dispatch_resume(source);
-        }
-    }
+    // Signal handling is disabled in this build.
 }
 
 // MARK: - Delegate
