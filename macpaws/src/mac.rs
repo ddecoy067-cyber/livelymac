@@ -5,7 +5,10 @@
 //! with `bind` to the command panel.
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use block2::RcBlock;
+use core::ptr::NonNull;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, MainThreadOnly};
@@ -13,7 +16,7 @@ use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSEventModifierFlags,
     NSMenu, NSMenuItem,
 };
-use objc2_foundation::{MainThreadMarker, NSNotification};
+use objc2_foundation::{MainThreadMarker, NSNotification, NSTimer};
 
 use crate::shortcuts as chords;
 use crate::util;
@@ -26,6 +29,8 @@ thread_local! {
     static SHORTCUT_HANDLER: RefCell<Option<Retained<ShortcutHandler>>> =
         const { RefCell::new(None) };
 }
+
+static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -51,6 +56,7 @@ pub fn run() {
     // anything else touches it. `restore` is a no-op when none was borrowed.
     dock::restore();
     install_shortcuts();
+    watch_quit_signals();
     app.run();
 }
 
@@ -60,11 +66,50 @@ pub fn run() {
 /// still puts the Dock back. Only SIGKILL skips that, and it leaves the backup
 /// on disk for the next launch.
 ///
-/// A signal handler may not start a process, so the signals come in as
-/// libdispatch sources on the main queue, where AppKit can be used.
-#[allow(dead_code)]
+/// No libdispatch: a worker thread blocks in `sigwait` and sets a flag, and
+/// the main thread's timer turns that flag into an AppKit `terminate` call.
 fn watch_quit_signals() {
-    // Signal handling is disabled in this build.
+    const SIGINT: i32 = 2;
+    const SIGTERM: i32 = 15;
+
+    // Block these signals in the main thread; worker threads inherit this mask.
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, SIGINT);
+        libc::sigaddset(&mut set, SIGTERM);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        libc::signal(SIGINT, libc::SIG_IGN);
+        libc::signal(SIGTERM, libc::SIG_IGN);
+    }
+
+    // Worker thread: wait for a signal, then ask the main thread to quit.
+    std::thread::spawn(move || {
+        let mut set: libc::sigset_t = unsafe { std::mem::zeroed() };
+        unsafe {
+            libc::sigemptyset(&mut set);
+            libc::sigaddset(&mut set, SIGINT);
+            libc::sigaddset(&mut set, SIGTERM);
+        }
+        let mut sig: i32 = 0;
+        if unsafe { libc::sigwait(&set, &mut sig) } == 0 {
+            QUIT_REQUESTED.store(true, Ordering::SeqCst);
+        }
+    });
+
+    // Main-thread timer: turn the flag into an AppKit quit.
+    if MainThreadMarker::new().is_some() {
+        let block = RcBlock::new(move |_timer: NonNull<NSTimer>| {
+            if QUIT_REQUESTED.load(Ordering::SeqCst) {
+                if let Some(mtm) = MainThreadMarker::new() {
+                    NSApplication::sharedApplication(mtm).terminate(None);
+                }
+            }
+        });
+        // The run loop retains the scheduled timer, so no handle is needed.
+        let _timer =
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.25, true, &block) };
+    }
 }
 
 // MARK: - Delegate
