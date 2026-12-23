@@ -221,13 +221,30 @@ impl WallpaperStore {
     pub fn add_web_wallpaper(&mut self, raw: &str) -> Result<(), UserError> {
         let text = raw.trim();
         // Only https: a plain http page can be changed by the network.
-        if text.is_empty() || text.contains('\\') || text.chars().any(char::is_whitespace) {
+        if text.is_empty()
+            || text.contains('\\')
+            || text.contains('\0')
+            || text.chars().any(char::is_whitespace)
+        {
             return Err(UserError("Enter a full https web address.".to_string()));
         }
         let parts = Url::parse(text)
             .map_err(|_| UserError("Enter a full https web address.".to_string()))?;
         if parts.port() == Some(0) {
             return Err(UserError("Enter a full https web address.".to_string()));
+        }
+        // Reject a user name hidden with an empty user field ("https://@host/").
+        let authority = text
+            .splitn(2, "://")
+            .nth(1)
+            .unwrap_or("")
+            .split('/')
+            .next()
+            .unwrap_or("");
+        if authority.contains('@') {
+            return Err(UserError(
+                "Enter a public https web address. A local address is not allowed.".to_string(),
+            ));
         }
         if parts.scheme() != "https" || !parts.username().is_empty() || parts.password().is_some() {
             return Err(UserError(
@@ -249,11 +266,19 @@ impl WallpaperStore {
                 "Enter a public https web address. A local address is not allowed.".to_string(),
             ));
         }
-        // The same page must not sit in the library twice.
+        // The same page must not sit in the library twice, even when the
+        // address differs only by case or a trailing slash.
+        let normalized = parts.to_string();
         if let Some(existing) = self
             .items
             .iter()
-            .find(|row| row.is_remote() && row.source == text)
+            .find(|row| {
+                row.is_remote()
+                    && Url::parse(&row.source)
+                        .map(|value| value.to_string())
+                        .unwrap_or_else(|_| row.source.clone())
+                        == normalized
+            })
             .cloned()
         {
             if !self.activate(&existing) {
@@ -608,7 +633,12 @@ impl WallpaperStore {
             return;
         }
         let path = self.library_path();
-        let temp = path.with_extension("json.tmp");
+        static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let temp = path.with_file_name(format!(
+            "library.json.tmp.{}-{}",
+            std::process::id(),
+            SAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         let text = match serde_json::to_string_pretty(&snapshot) {
             Ok(text) => text,
             Err(error) => {

@@ -163,18 +163,10 @@ pub fn confined(relative: &str, folder: &Path) -> Option<PathBuf> {
 }
 
 fn safe_name(name: &str) -> bool {
-    if name.is_empty()
-        || name.contains('\0')
-        || name.starts_with('/')
-        || name.starts_with('\\')
-        || name.contains(':')
-    {
+    if name.is_empty() || name.contains('\0') || name.starts_with('/') || name.starts_with('\\') {
         return false;
     }
-    !name
-        .replace('\\', "/")
-        .split('/')
-        .any(|part| part == ".." || part == ".")
+    !name.replace('\\', "/").split('/').any(|part| part == "..")
 }
 
 /// Free space on the disk that holds a folder, or -1 when unknown.

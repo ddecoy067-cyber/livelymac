@@ -380,7 +380,8 @@ impl WallpaperEngine {
             .collect();
         let rows: &CFArray<CFType> =
             unsafe { &*(&**rows as *const CFArray as *const CFArray<CFType>) };
-        for row in rows.iter().take(FRONT_WINDOWS) {
+        let mut checked = 0usize;
+        for row in rows.iter() {
             let dictionary: &NSDictionary<AnyObject, AnyObject> =
                 unsafe { &*(&*row as *const CFType as *const NSDictionary<AnyObject, AnyObject>) };
             let Some(owner) = dict_get(dictionary, "kCGWindowOwnerPID") else {
@@ -398,6 +399,17 @@ impl WallpaperEngine {
             // The menu bar, the Dock and overlays are not layer 0.
             if number(layer).intValue() != 0 {
                 continue;
+            }
+            // A hidden window does not cover the screen.
+            let alpha = dict_get(dictionary, "kCGWindowAlpha")
+                .map(|value| number(value).doubleValue())
+                .unwrap_or(1.0);
+            if alpha <= 0.0 {
+                continue;
+            }
+            checked += 1;
+            if checked > FRONT_WINDOWS {
+                break;
             }
             let bounds: &NSDictionary<AnyObject, AnyObject> = unsafe {
                 &*(bounds as *const AnyObject as *const NSDictionary<AnyObject, AnyObject>)

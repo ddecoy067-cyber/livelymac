@@ -65,6 +65,17 @@ static BOOL LivelyPublicHost(NSString *host) {
     }
     // An address literal is not a name.  A host name never holds a colon.
     if (ipv4 || [name containsString:@":"]) return NO;
+    // Hex forms such as 0x7f000001 also reach this Mac.
+    BOOL hexish = YES;
+    BOOL hasDigit = NO;
+    BOOL hasX = NO;
+    for (NSUInteger i = 0; i < name.length; i++) {
+        unichar c = [name characterAtIndex:i];
+        if (c == 'x' || c == 'X') { hasX = YES; }
+        else if (c >= '0' && c <= '9') { hasDigit = YES; }
+        else if (!((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '.')) { hexish = NO; break; }
+    }
+    if (hasX && hasDigit && hexish) return NO;
     return YES;
 }
 
@@ -209,12 +220,14 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
                     blob.position.y + size.height * 0.08)];
                 [blob addAnimation:drift forKey:@"drift"];
             } else {
-                CABasicAnimation *spin = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
-                spin.toValue = @(M_PI * 2);
-                spin.duration = 240;
-                spin.repeatCount = HUGE_VALF;
-                [root addAnimation:spin forKey:@"spin"];
             }
+        }
+        if (![preset isEqual:@"aurora"]) {
+            CABasicAnimation *spin = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+            spin.toValue = @(M_PI * 2);
+            spin.duration = 240;
+            spin.repeatCount = HUGE_VALF;
+            [root addAnimation:spin forKey:@"spin"];
         }
         return root;
     }
@@ -398,6 +411,11 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
         NSString *preset = self.presetID;
         [self removeContent];
         [self showPreset:preset];
+        if (self.scenePaused) {
+            CALayer *layer = self.content.layer;
+            layer.timeOffset = [layer convertTime:CACurrentMediaTime() fromLayer:nil];
+            layer.speed = 0;
+        }
     }
     self.content.frame = self.bounds;
     self.webView.frame = self.bounds;
@@ -433,18 +451,20 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
 
     if ([kind isEqual:@"preset"]) {
         [self showPreset:source];
-    } else if ([source hasPrefix:@"https://"]) {
+    } else if ([[source lowercaseString] hasPrefix:@"https://"]) {
         NSURL *url = [NSURL URLWithString:source];
         // A local or private address is refused, as the app refuses it.
         // A link with a user name, a password or another port is refused too.
         BOOL plainPort = url.port == nil || [url.port isEqualToNumber:@443];
-        if (url && url.user == nil && url.password == nil && plainPort
+        BOOL clean = [source rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location == NSNotFound
+            && ![source containsString:@"\\"];
+        if (url && clean && url.user == nil && url.password == nil && plainPort
             && LivelyPublicHost(url.host)) {
             [self showWeb:url mute:mute];
         } else {
             [self showPreset:@"aurora"];
         }
-    } else if ([source hasPrefix:@"http://"]) {
+    } else if ([[source lowercaseString] hasPrefix:@"http://"]) {
         // The app refuses a plain http page, so the saver refuses it too:
         // a network can change the page on the way.
         [self showPreset:@"aurora"];

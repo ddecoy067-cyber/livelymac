@@ -118,11 +118,32 @@ fn saver() -> &'static Sender<Write> {
         std::thread::Builder::new()
             .name("taskbar-save".into())
             .spawn(move || {
-                while let Ok(mut write) = receiver.recv() {
+                while let Ok(first) = receiver.recv() {
+                    let mut write = first;
                     // Let a burst settle, and keep only its last state. A flush
                     // is already the last word, so it goes straight out.
                     if let Write::Config(..) = write {
-                        std::thread::sleep(DEBOUNCE);
+                        let start = std::time::Instant::now();
+                        loop {
+                            let elapsed = start.elapsed();
+                            if elapsed >= DEBOUNCE {
+                                break;
+                            }
+                            let remaining = DEBOUNCE - elapsed;
+                            match receiver.recv_timeout(remaining) {
+                                Ok(newer) => {
+                                    write = newer;
+                                    if let Write::Flush(..) = write {
+                                        break;
+                                    }
+                                }
+                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                                    // Fall through and write what we have.
+                                    break;
+                                }
+                            }
+                        }
                         while let Ok(newer) = receiver.try_recv() {
                             write = newer;
                         }
@@ -414,6 +435,17 @@ fn xml_escape(text: &str) -> String {
 fn try_load() -> Option<Config> {
     let _ = ensure_config_dir();
     let path = config_path();
+    if let Ok(meta) = fs::metadata(&path) {
+        if meta.len() > 8 * 1024 * 1024 {
+            let _ = fs::copy(&path, config_dir().join("config.corrupt.json"));
+            eprintln!(
+                "MacPaws: {} is larger than 8 MB; a copy is at {}",
+                path.display(),
+                config_dir().join("config.corrupt.json").display()
+            );
+            return None;
+        }
+    }
     let text = fs::read_to_string(&path).ok()?;
     let mut config: Config = match serde_json::from_str(&text) {
         Ok(config) => config,
@@ -459,7 +491,7 @@ pub fn reload_if_changed() -> bool {
     let Ok(mtime) = fs::metadata(config_path()).and_then(|meta| meta.modified()) else {
         return false;
     };
-    if last_seen().is_some_and(|(known, _)| known == mtime) {
+    if last_seen().is_some() && config_unchanged_on_disk() {
         return false;
     }
     if *BAD_RELOAD.lock().unwrap() == Some(mtime) {

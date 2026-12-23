@@ -810,21 +810,46 @@ fn unknown(name: &str) -> String {
     }
 }
 
-/// The command whose name shares the longest prefix with `name`.
+/// The command whose name is closest to `name`.
 fn closest(name: &str) -> Option<&'static str> {
+    if name.is_empty() {
+        return None;
+    }
+    let name = name.to_ascii_lowercase();
     let mut best: Option<(&'static str, usize)> = None;
     for spec in SPECS.iter() {
-        let shared = spec
-            .name
-            .chars()
-            .zip(name.chars())
-            .take_while(|(a, b)| a.eq_ignore_ascii_case(b))
-            .count();
-        if shared >= 2 && best.map_or(true, |(_, length)| shared > length) {
-            best = Some((spec.name, shared));
+        let candidate = spec.name.to_ascii_lowercase();
+        let distance = edit_distance(&name, &candidate);
+        let threshold = if name.len() <= 4 { 2 } else { 3 };
+        if distance <= threshold && best.map_or(true, |(_, d)| distance < d) {
+            best = Some((spec.name, distance));
         }
     }
     best.map(|(name, _)| name)
+}
+
+fn edit_distance(left: &str, right: &str) -> usize {
+    let left: Vec<char> = left.chars().collect();
+    let right: Vec<char> = right.chars().collect();
+    if left.is_empty() {
+        return right.len();
+    }
+    if right.is_empty() {
+        return left.len();
+    }
+    let mut previous: Vec<usize> = (0..=right.len()).collect();
+    let mut current = vec![0usize; right.len() + 1];
+    for (i, &lc) in left.iter().enumerate() {
+        current[0] = i + 1;
+        for (j, &rc) in right.iter().enumerate() {
+            let cost = if lc == rc { 0 } else { 1 };
+            current[j + 1] = (previous[j + 1] + 1)
+                .min(current[j] + 1)
+                .min(previous[j] + cost);
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+    previous[right.len()]
 }
 
 // MARK: - Palette (fuzzy command search)
