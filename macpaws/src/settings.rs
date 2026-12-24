@@ -285,8 +285,6 @@ fn use_media(path: &str) {
     schedule_rebuild();
 }
 
-// MARK: - Views
-
 #[derive(Default)]
 struct RootIvars;
 
@@ -564,8 +562,6 @@ fn dropped_path(sender: &ProtocolObject<dyn NSDraggingInfo>) -> Option<String> {
     Some(first.to_string())
 }
 
-// MARK: - Layout helpers
-
 fn label(
     mtm: MainThreadMarker,
     text: &str,
@@ -785,8 +781,6 @@ impl Builder {
         }
         self.y += 34.0;
     }
-
-    // MARK: Panels
 
     fn welcome(&mut self, parent: &NSView, sender: &Handler, _config: &Config) {
         let mtm = marker();
@@ -1525,8 +1519,6 @@ impl Builder {
         self.buttons(parent, sender, &[("Quit MacPaws", B_QUIT)]);
     }
 }
-
-// MARK: - Actions
 
 #[derive(Default)]
 struct HandlerIvars;

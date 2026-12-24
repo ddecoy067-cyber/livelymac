@@ -538,8 +538,6 @@ pub const PRESETS: [Preset; 27] = [
 /// The first line of the console.
 pub const WELCOME: &str = "Barscript · type `help` for every command, or pick one below";
 
-// MARK: - Parsing
-
 enum Token<'a> {
     Word(&'a str),
     Separator,
@@ -617,8 +615,6 @@ pub fn parse(line: &str) -> Result<Vec<Invocation<'_>>, String> {
     }
     Ok(commands)
 }
-
-// MARK: - Running
 
 /// Runs one line of Barscript and returns what to print.
 ///
@@ -852,8 +848,6 @@ fn edit_distance(left: &str, right: &str) -> usize {
     previous[right.len()]
 }
 
-// MARK: - Palette (fuzzy command search)
-
 /// Fuzzy score: how well `query` matches `candidate`. Returns `None` if not
 /// every character of `query` appears in `candidate` in order. Higher is better.
 pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
@@ -949,8 +943,6 @@ fn palette_text(args: &[&str]) -> String {
         .join("\n")
 }
 
-// MARK: - Help
-
 fn help_text(topic: Option<&str>) -> String {
     if let Some(topic) = topic {
         let lower = topic.to_ascii_lowercase();
@@ -971,8 +963,6 @@ fn help_text(topic: Option<&str>) -> String {
     text.push_str("\nQuotes keep spaces: notify \"tea is ready\"");
     text
 }
-
-// MARK: - Timers
 
 fn start_timer(args: &[&str]) -> Result<String, String> {
     let Some(first) = args.first() else {
@@ -1075,8 +1065,6 @@ pub fn human_duration(seconds: u64) -> String {
     }
 }
 
-// MARK: - Calendar and music
-
 fn calendar(args: &[&str]) -> Result<String, String> {
     let days = args
         .first()
@@ -1101,8 +1089,6 @@ fn player(name: &str, args: &[&str]) -> Result<String, String> {
     };
     sys::sys().player(name, action, level)
 }
-
-// MARK: - Opening things
 
 fn open(args: &[&str]) -> Result<String, String> {
     if args.is_empty() {
@@ -1151,8 +1137,6 @@ fn search(args: &[&str]) -> Result<String, String> {
     Ok(format!("↗ searched for “{query}”"))
 }
 
-// MARK: - Notes
-
 fn notes_path() -> PathBuf {
     store::config_dir().join("notes.md")
 }
@@ -1188,8 +1172,6 @@ fn open_notes() -> Result<String, String> {
     sys::sys().open_path(&path.to_string_lossy());
     Ok("opened notes".to_string())
 }
-
-// MARK: - Keys
 
 fn bind(args: &[&str]) -> Result<String, String> {
     let Some(keys) = args.first() else {
@@ -1272,8 +1254,6 @@ fn list_binds() -> String {
     }
     text
 }
-
-// MARK: - System
 
 fn notify(args: &[&str]) -> Result<String, String> {
     let text = args.join(" ");
@@ -1369,8 +1349,6 @@ fn bar_command(args: &[&str]) -> Result<String, String> {
         _ => Err("bar needs show, hide or toggle".to_string()),
     }
 }
-
-// MARK: - New features
 
 fn calc(args: &[&str]) -> Result<String, String> {
     if args.is_empty() {
@@ -1765,8 +1743,6 @@ pub fn record_history(line: &str) {
     let _ = std::fs::write(&path, entries.join("\n") + "\n");
 }
 
-// MARK: - Variables
-
 fn expand_variables(line: &str) -> String {
     let vars = store::with_config(|config| config.variables.clone());
     if vars.is_empty() {
@@ -1865,8 +1841,6 @@ fn unset_var(args: &[&str]) -> Result<String, String> {
     Ok(format!("forgot {name}"))
 }
 
-// MARK: - Widgets
-
 /// `widget add <kind>`, `widget button <title> <line>`, `widget remove <n>`.
 fn widget_command(args: &[&str]) -> Result<String, String> {
     let action = args.first().copied().unwrap_or("list").to_ascii_lowercase();
@@ -1924,8 +1898,6 @@ fn widget_command(args: &[&str]) -> Result<String, String> {
         )),
     }
 }
-
-// MARK: - Plugins
 
 /// Looks up an executable by name on `$PATH`, returning its full path.
 fn on_path(name: &str) -> Option<PathBuf> {
@@ -2047,8 +2019,6 @@ fn redacted_config(text: &str) -> String {
     }
     serde_json::to_string_pretty(&config).unwrap_or_default()
 }
-
-// MARK: - Extra docks
 
 fn edge_from(text: &str) -> Option<Edge> {
     match text.to_ascii_lowercase().as_str() {
@@ -2525,8 +2495,6 @@ fn run_plugin(name: &str, args: &[&str]) -> Option<Result<String, String>> {
     }
 }
 
-// MARK: - New utilities
-
 /// Advances a xorshift64 state and returns the new value.
 fn xorshift64(state: &mut u64) -> u64 {
     *state ^= *state << 13;
@@ -2882,8 +2850,6 @@ fn import_config(args: &[&str]) -> Result<String, String> {
     Ok(format!("imported · {path}"))
 }
 
-// MARK: - Backup / restore
-
 fn backups_dir() -> std::path::PathBuf {
     store::config_dir().join("backups")
 }
@@ -3015,8 +2981,6 @@ fn restore(args: &[&str]) -> Result<String, String> {
     ui::reload_bar();
     Ok(format!("restored {name}"))
 }
-
-// MARK: - History search
 
 fn history_text(args: &[&str]) -> String {
     if args

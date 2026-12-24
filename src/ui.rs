@@ -146,7 +146,6 @@ impl UiShared {
         }
     }
 
-    // ---------------------------------------------------------- window
     fn show(&mut self) {
         if let Some(window) = &self.window {
             window.makeKeyAndOrderFront(None);
@@ -203,7 +202,6 @@ impl UiShared {
         }
     }
 
-    // ---------------------------------------------------------- messages
     fn handle(&mut self, body: serde_json::Value, mtm: MainThreadMarker) {
         let command = body
             .get("cmd")
@@ -295,7 +293,6 @@ impl UiShared {
             .cloned()
     }
 
-    // ---------------------------------------------------------- actions
     fn add_file(&mut self, mtm: MainThreadMarker) {
         let panel = NSOpenPanel::openPanel(mtm);
         panel.setAllowsMultipleSelection(false);
@@ -493,7 +490,6 @@ impl UiShared {
         }
     }
 
-    // ---------------------------------------------------------- page
     fn evaluate(&self, script: &str) {
         if let Some(web) = &self.web {
             unsafe { web.evaluateJavaScript_completionHandler(&ns(script), None) };
@@ -635,7 +631,6 @@ impl UiShared {
         })
     }
 
-    // ---------------------------------------------------------- thumbnails
     /// Forget previews of files that left the library, so memory stays small.
     fn prune_thumbs(&mut self) {
         let items = self.store.borrow().items.clone();
@@ -723,7 +718,6 @@ impl UiShared {
     }
 }
 
-// ---------------------------------------------------------------- bridge
 struct BridgeIvars {
     state: Rc<RefCell<UiShared>>,
 }
@@ -812,7 +806,6 @@ impl Bridge {
     }
 }
 
-// ---------------------------------------------------------------- app
 struct EngineHook {
     engine: Rc<RefCell<WallpaperEngine>>,
     mtm: MainThreadMarker,

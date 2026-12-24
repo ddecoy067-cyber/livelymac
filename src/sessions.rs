@@ -166,7 +166,6 @@ pub fn video_thumbnail(path: &str) -> Option<String> {
     None
 }
 
-// ---------------------------------------------------------------- video
 struct VideoEntry {
     view: Retained<NSView>,
     layer: Retained<AVPlayerLayer>,
@@ -301,7 +300,6 @@ impl WallpaperSession for VideoSession {
     }
 }
 
-// ---------------------------------------------------------------- image
 struct ImageEntry {
     view: Retained<NSView>,
     layer: Retained<CALayer>,
@@ -382,7 +380,6 @@ impl WallpaperSession for ImageSession {
     }
 }
 
-// ---------------------------------------------------------------- gif
 fn quote_name(name: &str) -> String {
     let mut out = String::new();
     for byte in name.bytes() {
@@ -533,7 +530,6 @@ impl WallpaperSession for GifSession {
     }
 }
 
-// ---------------------------------------------------------------- web
 struct WebSession {
     source: String,
     muted: Cell<bool>,
@@ -686,7 +682,6 @@ impl WallpaperSession for WebSession {
     }
 }
 
-// ---------------------------------------------------------------- preset
 struct PresetEntry {
     view: Retained<NSView>,
     scene: PresetScene,

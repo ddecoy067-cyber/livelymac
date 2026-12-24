@@ -7,8 +7,6 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-// MARK: - Helpers
-
 fn spawn(program: &str, args: &[&str]) -> bool {
     Command::new(program)
         .args(args)
@@ -38,8 +36,6 @@ fn home() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_default()
 }
-
-// MARK: - Opening things
 
 pub fn open_path(path: &str) -> bool {
     if !Path::new(path).exists() {
@@ -132,8 +128,6 @@ fn which(program: &str) -> Option<String> {
             .map(|candidate| candidate.to_string_lossy().to_string())
     })
 }
-
-// MARK: - Calendar and music
 
 /// `khal` if installed, otherwise the month grid from `cal`.
 pub fn calendar(days: u64) -> Result<String, String> {
@@ -239,8 +233,6 @@ pub fn player(player: &str, action: &str, level: Option<u32>) -> Result<String, 
         )),
     }
 }
-
-// MARK: - System
 
 /// Puts a screenshot on the clipboard. Only the Wayland pair is wired up:
 /// `grim` draws the PNG to stdout and `wl-copy` reads it from stdin. Without
@@ -451,8 +443,6 @@ pub fn notify(title: &str, body: &str) {
     // No notification daemon: the terminal front end is the fallback.
     println!("🔔 {title} · {body}");
 }
-
-// MARK: - New helpers
 
 pub fn copy_to_clipboard(text: &str) -> Result<String, String> {
     use std::io::Write;

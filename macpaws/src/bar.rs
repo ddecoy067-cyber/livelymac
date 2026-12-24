@@ -92,8 +92,6 @@ fn can_interact() -> bool {
     pointer_near_bar() || show_override_active()
 }
 
-// MARK: - Public API
-
 pub fn start(_mtm: MainThreadMarker) {
     if PANEL.with(|panel| panel.borrow().is_some()) {
         show();
@@ -365,8 +363,6 @@ fn create_panel() {
     BAR.with(|slot| *slot.borrow_mut() = Some(view));
 }
 
-// MARK: - Background painting
-
 pub fn paint_background(config: &Config, bounds: NSRect, radius: f64) {
     let clip = util::rounded(bounds, radius);
     let graphics = NSGraphicsContext::currentContext();
@@ -537,8 +533,6 @@ fn clear_media() {
         key.borrow_mut().take();
     });
 }
-
-// MARK: - Bar view
 
 #[derive(Default)]
 struct BarIvars;
@@ -1174,8 +1168,6 @@ impl BarView {
     }
 }
 
-// MARK: - Separator and empty hint
-
 #[derive(Default)]
 struct SeparatorIvars;
 
@@ -1319,8 +1311,6 @@ fn world_icon() -> Retained<NSImage> {
     WORLD.with(|slot| *slot.borrow_mut() = Some(icon.clone()));
     icon
 }
-
-// MARK: - Item view
 
 #[derive(Default)]
 struct ItemIvars {
@@ -1606,8 +1596,6 @@ impl BarItemView {
     }
 }
 
-// MARK: - Command button
-
 #[derive(Default)]
 struct CommandIvars {
     hovered: Cell<bool>,
@@ -1765,8 +1753,6 @@ impl CommandButton {
         }
     }
 }
-
-// MARK: - Custom widgets
 
 /// A user's widget or button on the bar: a small rounded box with text. The
 /// text is the live value for a clock or a weather widget, and the title for a

@@ -70,7 +70,6 @@ impl WallpaperEngine {
         }
     }
 
-    // ---------------------------------------------------------- lifecycle
     pub fn start(this: &Rc<RefCell<Self>>, mtm: MainThreadMarker) {
         if this.borrow().started {
             return;
@@ -190,7 +189,6 @@ impl WallpaperEngine {
         self.teardown();
     }
 
-    // ---------------------------------------------------------- windows
     pub fn layout(&mut self, mtm: MainThreadMarker) {
         let (Some(session), Some((_, options))) = (&self.session, &self.active) else {
             return;
@@ -326,7 +324,6 @@ impl WallpaperEngine {
         }
     }
 
-    // ---------------------------------------------------------- pause
     pub fn paused(&self) -> bool {
         let Some((_, options)) = &self.active else {
             return false;

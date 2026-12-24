@@ -87,8 +87,6 @@ pub fn safe_relative(path: &str) -> bool {
         && parsed.file_name().is_some()
 }
 
-// ------------------------------------------------------------------ manifest
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SubsetFile {
@@ -423,8 +421,6 @@ pub fn write_subset_files(out_dir: &Path, manifest: &SubsetManifest) -> Result<(
         .map_err(|error| format!("cannot write README.md: {error}"))?;
     Ok(())
 }
-
-// ------------------------------------------------------------------ remote
 
 /// A place that keeps subset folders.  GitHub is the real one; the tests use
 /// a small in-memory store.
@@ -773,8 +769,6 @@ impl RemoteStore for GitHubStore {
     }
 }
 
-// ------------------------------------------------------------------ local cache
-
 fn home_dir() -> PathBuf {
     std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
@@ -1088,8 +1082,6 @@ pub fn list_previews(out_dir: &Path, names: &[String]) -> Vec<String> {
         .collect()
 }
 
-// ------------------------------------------------------------------ widget
-
 /// The font family of the newest subset in the cache.  A plain text value for
 /// a bar widget: it never needs a network read.
 pub fn latest_family(root: &Path) -> Option<String> {
@@ -1163,8 +1155,6 @@ pub fn widget_text_with(source: &str, root: &Path) -> String {
 pub fn widget_text(source: &str) -> String {
     widget_text_with(source, &cache_root())
 }
-
-// ------------------------------------------------------------------ tests
 
 #[cfg(test)]
 mod tests {

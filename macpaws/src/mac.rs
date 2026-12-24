@@ -60,8 +60,6 @@ pub fn run() {
     app.run();
 }
 
-// MARK: - Quit signals
-
 /// SIGINT and SIGTERM quit the way the menu's Quit does, so `will_terminate`
 /// still puts the Dock back. Only SIGKILL skips that, and it leaves the backup
 /// on disk for the next launch.
@@ -111,8 +109,6 @@ fn watch_quit_signals() {
             unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.25, true, &block) };
     }
 }
-
-// MARK: - Delegate
 
 #[derive(Default)]
 struct DelegateIvars;
@@ -218,8 +214,6 @@ impl AppDelegate {
 fn delegate() -> Option<Retained<AppDelegate>> {
     DELEGATE.with(|slot| slot.borrow().clone())
 }
-
-// MARK: - Shortcut menu
 
 #[derive(Default)]
 struct ShotIvars;
@@ -381,8 +375,6 @@ fn modifier_mask(chord: chords::Chord) -> NSEventModifierFlags {
     }
     mask
 }
-
-// MARK: - Menu
 
 fn build_menu(mtm: MainThreadMarker) {
     let app = NSApplication::sharedApplication(mtm);

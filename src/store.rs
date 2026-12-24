@@ -137,7 +137,6 @@ impl WallpaperStore {
         store
     }
 
-    // ---------------------------------------------------------- helpers
     pub fn library_path(&self) -> PathBuf {
         self.support_dir.join("library.json")
     }
@@ -166,7 +165,6 @@ impl WallpaperStore {
         }
     }
 
-    // ---------------------------------------------------------- actions
     /// Make an item active and show it.  On failure the old one comes back.
     fn show(&mut self, item: Option<WallpaperItem>) -> bool {
         let previous = self.active_id.clone();
@@ -395,7 +393,6 @@ impl WallpaperStore {
         self.activate(&item);
     }
 
-    // ---------------------------------------------------------- settings
     pub fn set_setting(&mut self, name: &str, value: &Value) {
         if !Self::SETTING_NAMES.contains(&name) {
             return;
@@ -462,7 +459,6 @@ impl WallpaperStore {
         self.save();
     }
 
-    // ---------------------------------------------------------- engine
     /// Ask the engine to show the active item.  False when it refused.
     pub fn apply(&self) -> bool {
         if self.is_loading {
@@ -480,7 +476,6 @@ impl WallpaperStore {
         engine.apply(item, &self.options())
     }
 
-    // ---------------------------------------------------------- file
     pub fn load(&mut self) {
         let presets = preset_items();
         let snapshot: Value = match self.read_snapshot() {

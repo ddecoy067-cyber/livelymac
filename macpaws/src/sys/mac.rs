@@ -8,8 +8,6 @@ use std::process::{Command, Stdio};
 
 use crate::apps;
 
-// MARK: - Opening things
-
 pub fn open_path(path: &str) -> bool {
     // `apps` is AppKit, so it only runs on the main thread; commands run on a
     // worker, and this hands the opening over.
@@ -79,8 +77,6 @@ pub fn open_app(name: &str) -> Result<String, String> {
         "couldn't find `{name}` — try the whole path, or `open /Applications/…`"
     ))
 }
-
-// MARK: - Calendar and music
 
 pub fn calendar(days: u64) -> Result<String, String> {
     let script = format!(
@@ -185,8 +181,6 @@ return "opened {player}""#
         Ok(text.to_string())
     }
 }
-
-// MARK: - System
 
 pub fn screenshot(clip: bool) -> Result<String, String> {
     if clip {
@@ -416,8 +410,6 @@ pub fn notify(title: &str, body: &str) {
     );
     let _ = Command::new("osascript").arg("-e").arg(script).status();
 }
-
-// MARK: - AppleScript
 
 fn osascript(script: &str) -> Result<String, String> {
     let output = Command::new("osascript")

@@ -834,8 +834,6 @@ pub fn identify(font: &Font, db: &[DbEntry], limit: usize) -> Vec<Match> {
     scored
 }
 
-// ------------------------------------------------------------------ reference
-
 fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(30))

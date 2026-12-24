@@ -266,8 +266,6 @@ fn trim_text(text: String, limit: usize) -> String {
     short
 }
 
-// MARK: - Cache
-
 static CACHE: Mutex<Option<HashMap<String, (Instant, String)>>> = Mutex::new(None);
 static REFRESHING: AtomicBool = AtomicBool::new(false);
 
@@ -327,8 +325,6 @@ pub fn tick() {
         REFRESHING.store(false, Ordering::SeqCst);
     }
 }
-
-// MARK: - List
 
 /// The widgets, one per line, as the `widgets` command shows them.
 pub fn list_text() -> String {

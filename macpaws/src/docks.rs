@@ -114,8 +114,6 @@ fn build(mtm: MainThreadMarker, index: usize, dock: &Dock) -> Retained<NSPanel> 
     panel
 }
 
-// MARK: - The dock's view
-
 #[derive(Default)]
 struct DockIvars {
     index: Cell<usize>,

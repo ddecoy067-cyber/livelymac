@@ -43,8 +43,6 @@ const SUGGESTION_ROW: f64 = 22.0;
 /// The header hint when nothing is running.
 const HINT_IDLE: &str = "↑↓ pick · tab completes · esc closes";
 
-// MARK: - Layout
-
 /// One snapshot of the panel's geometry, taken when it is built.
 #[derive(Clone)]
 struct Layout {
@@ -221,8 +219,6 @@ fn handler() -> Retained<Handler> {
     })
 }
 
-// MARK: - Public API
-
 #[allow(deprecated)]
 pub fn show() {
     let mtm = marker();
@@ -313,8 +309,6 @@ pub fn push_output(text: &str) {
     render();
 }
 
-// MARK: - Panel
-
 fn ensure(mtm: MainThreadMarker) -> Retained<NSPanel> {
     if let Some(panel) = PANEL.with(|slot| slot.borrow().clone()) {
         return panel;
@@ -379,8 +373,6 @@ fn place_panel(panel: &NSPanel) {
     panel.setFrame_display(util::rect(x, y, metrics.width, metrics.height), true);
 }
 
-// MARK: - Console output
-
 fn render() {
     let text = HISTORY.with(|history| {
         let history = history.borrow();
@@ -397,8 +389,6 @@ fn render() {
         }
     });
 }
-
-// MARK: - Input
 
 fn focus_input() {
     let (Some(panel), Some(input)) = (
@@ -683,8 +673,6 @@ fn activate_chip(index: usize) {
         submit_line(preset.code);
     }
 }
-
-// MARK: - Root view
 
 #[derive(Default)]
 struct RootIvars;
@@ -992,8 +980,6 @@ fn place(parent: &NSView, view: &NSView, x: f64, y: f64, width: f64, height: f64
     parent.addSubview(view);
 }
 
-// MARK: - Suggestions
-
 #[derive(Default)]
 struct SuggestionIvars {
     items: RefCell<Vec<script::Suggestion>>,
@@ -1114,8 +1100,6 @@ impl SuggestionList {
     }
 }
 
-// MARK: - Chips
-
 #[derive(Default)]
 struct ChipIvars {
     index: Cell<usize>,
@@ -1217,8 +1201,6 @@ impl Chip {
         }
     }
 }
-
-// MARK: - Actions
 
 #[derive(Default)]
 struct HandlerIvars;

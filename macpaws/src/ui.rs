@@ -137,8 +137,6 @@ pub fn install_shortcuts() {
     on_main(crate::mac::install_shortcuts);
 }
 
-// MARK: - Linux
-
 #[cfg(not(target_os = "macos"))]
 pub fn reload_bar() {
     // The terminal front end reads the config on every line it runs.

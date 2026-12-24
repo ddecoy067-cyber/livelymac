@@ -265,8 +265,6 @@ pub fn finish_intro() {
     update(|c| c.intro_shown = true);
 }
 
-// MARK: - Files
-
 fn home() -> PathBuf {
     env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
@@ -551,8 +549,6 @@ fn report_save_error(error: &std::io::Error) {
     }
 }
 
-// MARK: - Login item
-
 #[cfg(target_os = "macos")]
 fn login_plist() -> PathBuf {
     home()
@@ -637,8 +633,6 @@ pub fn open_login_items() {
 pub fn open_url(url: &str) {
     let _ = Command::new("open").arg(url).status();
 }
-
-// MARK: - Login item, Linux
 
 #[cfg(not(target_os = "macos"))]
 fn autostart_entry() -> PathBuf {

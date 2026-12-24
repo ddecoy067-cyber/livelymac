@@ -10,8 +10,6 @@
 #import <WebKit/WebKit.h>
 #import <QuartzCore/QuartzCore.h>
 
-#pragma mark - Library
-
 static NSDictionary *LivelyLibrary(void) {
     NSArray<NSString *> *paths = @[
         [@"~/Library/Application Support/LiveMac/library.json" stringByExpandingTildeInPath],
@@ -115,8 +113,6 @@ static BOOL LivelyIsFile(NSString *path) {
     BOOL isDir = NO;
     return [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir] && !isDir;
 }
-
-#pragma mark - Presets
 
 static CAGradientLayer *LivelyGradient(NSArray *colors, NSArray *locations,
                                        CGPoint start, CGPoint end) {
@@ -343,8 +339,6 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
     return root;
 }
 
-#pragma mark - View
-
 @interface LivelySaverView : ScreenSaverView
 @end
 
@@ -431,8 +425,6 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
     self.playerLayer.frame = self.bounds;
 }
 
-#pragma mark Build
-
 - (void)build {
     if (self.built) return;
     self.built = YES;
@@ -449,7 +441,6 @@ static CALayer *LivelyPresetLayer(NSString *preset, CGSize size) {
         [self showPreset:@"aurora"];
         return;
     }
-
 
     NSString *kind = item[@"kind"];
     NSString *source = item[@"source"];

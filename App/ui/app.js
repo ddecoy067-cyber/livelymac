@@ -12,7 +12,6 @@ const state = { items: [], presets: [], catalogues: [], thumbs: {} };
 // The search and the sort live in this page only.  Python does not save them.
 const view = { query: "", sort: "added" };
 
-// ---------------------------------------------------------------- helpers
 const $ = (id) => document.getElementById(id);
 
 function el(tag, className, text) {
@@ -41,7 +40,6 @@ function iconFor(kind) {
   }[kind] || "▣";
 }
 
-// ---------------------------------------------------------------- render
 // A card is built once and updated in place.  The old code built every card
 // again on each state message, so all previews were decoded again and the
 // scroll position jumped.
@@ -269,7 +267,6 @@ function renderCatalogues() {
   );
 }
 
-// ---------------------------------------------------------------- dialog
 let dialogMode = null;
 let pendingRemove = null;
 let lastFocus = null;
@@ -353,7 +350,6 @@ function trapFocus(event) {
   }
 }
 
-// ---------------------------------------------------------------- toast
 let toastTimer = null;
 
 function hideToast() {
@@ -370,7 +366,6 @@ function toast(text) {
   toastTimer = setTimeout(hideToast, 6000 + text.length * 30);
 }
 
-// ---------------------------------------------------------------- wiring
 $("pause").addEventListener("click", () => send({ cmd: "pause" }));
 $("next").addEventListener("click", () => send({ cmd: "next" }));
 
