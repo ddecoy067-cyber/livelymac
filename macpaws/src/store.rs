@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::config::{Background, Config, Item};
 
@@ -50,9 +50,6 @@ pub fn reload() -> bool {
     // The old snapshot predates what is on disk now: undoing to it would write
     // over the file the user has just replaced.
     *PREVIOUS.lock().unwrap() = None;
-    // A save queued before this reload holds a config that is already out of
-    // date; the new generation makes the saver skip it.
-    GENERATION.fetch_add(1, Ordering::SeqCst);
     true
 }
 
@@ -79,6 +76,7 @@ impl Drop for ConfigLock {
 fn acquire_config_lock() -> std::io::Result<ConfigLock> {
     ensure_config_dir()?;
     let path = config_dir().join("config.lock");
+    let started = Instant::now();
     loop {
         match fs::OpenOptions::new()
             .write(true)
@@ -87,13 +85,26 @@ fn acquire_config_lock() -> std::io::Result<ConfigLock> {
         {
             Ok(_) => return Ok(ConfigLock { path }),
             Err(_) => {
-                if let Ok(meta) = fs::metadata(&path) {
+                // Drop a lock left by a process that died, or one held too long.
+                let stale = if let Ok(meta) = fs::metadata(&path) {
                     if let Ok(modified) = meta.modified() {
-                        if modified.elapsed().unwrap_or_default() > Duration::from_secs(30) {
-                            let _ = fs::remove_file(&path);
-                            continue;
-                        }
+                        modified.elapsed().unwrap_or_default() > Duration::from_secs(30)
+                    } else {
+                        // No modification time available: fall back to wall time.
+                        started.elapsed() > Duration::from_secs(30)
                     }
+                } else {
+                    // The lock file vanished between checks; try again now.
+                    true
+                };
+                if stale {
+                    let _ = fs::remove_file(&path);
+                    continue;
+                }
+                // Avoid spinning forever when no modification time is available.
+                if started.elapsed() > Duration::from_secs(60) {
+                    let _ = fs::remove_file(&path);
+                    continue;
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -129,10 +140,6 @@ pub fn undo() -> bool {
     true
 }
 
-/// Counts reloads. A write queued before a reload carries an older number, so
-/// the saver drops it instead of overwriting what the reload has just read.
-static GENERATION: AtomicU64 = AtomicU64::new(0);
-
 /// Counts the queued saves the save thread has dealt with, written or skipped.
 /// Tests wait for this count instead of sleeping for a guessed length of time.
 #[cfg(test)]
@@ -165,6 +172,12 @@ fn last_seen() -> Option<(SystemTime, String)> {
 /// Writes the live config to disk now.
 pub fn flush() {
     let _lock = acquire_config_lock().ok();
+    // Do not overwrite a change made by another process while this one was
+    // running: that process's write wins, and this one keeps its (possibly
+    // stale) view in memory.
+    if !config_unchanged_on_disk() {
+        return;
+    }
     save(&current());
 }
 

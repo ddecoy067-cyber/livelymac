@@ -63,19 +63,28 @@ static BOOL LivelyPublicHost(NSString *host) {
         unichar c = [name characterAtIndex:i];
         if (!((c >= '0' && c <= '9') || c == '.')) { ipv4 = NO; break; }
     }
-    // An address literal is not a name.  A host name never holds a colon.
-    if (ipv4 || [name containsString:@":"]) return NO;
+    // An IPv4 address literal is not a name.
+    if (ipv4) return NO;
+    // An IPv6 literal is checked for the local and private forms only; other
+    // colon hosts are treated as IPv6 and allowed, as in the app.
+    if ([name containsString:@":"]) {
+        if ([name isEqualToString:@"::"] || [name isEqualToString:@"::1"]) return NO;
+        if ([name hasPrefix:@"fe80"] || [name hasPrefix:@"fc"] || [name hasPrefix:@"fd"]
+            || [name hasPrefix:@"ff"] || [name hasPrefix:@"::ffff:127."]
+            || [name hasPrefix:@"::ffff:10."] || [name hasPrefix:@"::ffff:192.168."]) {
+            return NO;
+        }
+    }
     // Hex forms such as 0x7f000001 also reach this Mac.
     BOOL hexish = YES;
-    BOOL hasDigit = NO;
     BOOL hasX = NO;
     for (NSUInteger i = 0; i < name.length; i++) {
         unichar c = [name characterAtIndex:i];
         if (c == 'x' || c == 'X') { hasX = YES; }
-        else if (c >= '0' && c <= '9') { hasDigit = YES; }
-        else if (!((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '.')) { hexish = NO; break; }
+        else if (!((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+               || (c >= '0' && c <= '9') || c == '.')) { hexish = NO; break; }
     }
-    if (hasX && hasDigit && hexish) return NO;
+    if (hasX && hexish) return NO;
     return YES;
 }
 

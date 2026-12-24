@@ -117,15 +117,14 @@ pub fn public_host(hostname: &str) -> bool {
     {
         return false;
     }
-    // Hex forms such as 0x7f000001 also reach this Mac.
+    // Hex forms such as 0x7f000001 and 0xdeadbeef also reach this Mac.
     let hexish = name.chars().all(|character| {
         character.is_ascii_hexdigit() || character == '.' || character == 'x' || character == 'X'
     });
-    let has_digit = name.chars().any(|character| character.is_ascii_digit());
     let has_x = name
         .chars()
         .any(|character| character == 'x' || character == 'X');
-    if hexish && has_digit && has_x {
+    if hexish && has_x {
         return false;
     }
     match name.parse::<IpAddr>() {
