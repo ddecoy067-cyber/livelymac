@@ -8,8 +8,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Sender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use crate::config::{Background, Config, Item};
@@ -121,98 +120,23 @@ pub fn update(change: impl FnOnce(&mut Config)) {
 /// Restores the config to what it was before the most recent `update`.
 /// Returns `true` if there was something to undo.
 pub fn undo() -> bool {
+    let _lock = acquire_config_lock().ok();
     let Some(previous) = PREVIOUS.lock().unwrap().take() else {
         return false;
     };
-    let _lock = acquire_config_lock().ok();
     save(&previous);
     *CONFIG.lock().unwrap() = Some(previous.clone());
     true
-}
-
-enum Write {
-    /// The snapshot's generation and the state to write.
-    Config(u64, Config),
-    /// Write this state now and report back when it is on disk.
-    Flush(Config, Sender<()>),
 }
 
 /// Counts reloads. A write queued before a reload carries an older number, so
 /// the saver drops it instead of overwriting what the reload has just read.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-static SAVER: OnceLock<Sender<Write>> = OnceLock::new();
-
-/// How long a burst of edits is left to settle before the newest one is written.
-const DEBOUNCE: Duration = Duration::from_millis(250);
-
 /// Counts the queued saves the save thread has dealt with, written or skipped.
 /// Tests wait for this count instead of sleeping for a guessed length of time.
 #[cfg(test)]
 static SAVES_HANDLED: AtomicU64 = AtomicU64::new(0);
-
-/// Writes go to a background thread that coalesces bursts, so dragging a
-/// slider never touches the disk on the main thread. The channel is FIFO, so
-/// a flush sends the newest state last and the thread saves it last. A write is
-/// skipped when a reload replaced its state, or when `config.json` was changed
-/// on disk while it waited, so the delay can never overwrite a hand edit.
-fn saver() -> &'static Sender<Write> {
-    SAVER.get_or_init(|| {
-        let (sender, receiver) = channel::<Write>();
-        std::thread::Builder::new()
-            .name("taskbar-save".into())
-            .spawn(move || {
-                while let Ok(first) = receiver.recv() {
-                    let mut write = first;
-                    // Let a burst settle, and keep only its last state. A flush
-                    // is already the last word, so it goes straight out.
-                    if let Write::Config(..) = write {
-                        let start = std::time::Instant::now();
-                        loop {
-                            let elapsed = start.elapsed();
-                            if elapsed >= DEBOUNCE {
-                                break;
-                            }
-                            let remaining = DEBOUNCE - elapsed;
-                            match receiver.recv_timeout(remaining) {
-                                Ok(newer) => {
-                                    write = newer;
-                                    if let Write::Flush(..) = write {
-                                        break;
-                                    }
-                                }
-                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
-                                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                                    // Fall through and write what we have.
-                                    break;
-                                }
-                            }
-                        }
-                        while let Ok(newer) = receiver.try_recv() {
-                            write = newer;
-                        }
-                    }
-                    match write {
-                        Write::Config(generation, config) => {
-                            if generation == GENERATION.load(Ordering::SeqCst)
-                                && config_unchanged_on_disk()
-                            {
-                                save(&config);
-                            }
-                            #[cfg(test)]
-                            SAVES_HANDLED.fetch_add(1, Ordering::SeqCst);
-                        }
-                        Write::Flush(config, done) => {
-                            save(&config);
-                            let _ = done.send(());
-                        }
-                    }
-                }
-            })
-            .expect("taskbar save thread");
-        sender
-    })
-}
 
 /// Whether `config.json` is still the file the in-memory config came from. A
 /// missing file counts as unchanged: the save then puts a config back.
@@ -238,14 +162,7 @@ fn last_seen() -> Option<(SystemTime, String)> {
     LAST_FILE.lock().unwrap().clone()
 }
 
-fn queue_save(config: Config) {
-    let generation = GENERATION.load(Ordering::SeqCst);
-    let _ = saver().send(Write::Config(generation, config));
-}
-
-/// Writes the live config before the app terminates, waiting for the write to
-/// land. It goes through the saver thread, so a queued write can never land
-/// after the final one.
+/// Writes the live config to disk now.
 pub fn flush() {
     let _lock = acquire_config_lock().ok();
     save(&current());
@@ -387,7 +304,7 @@ pub fn set_config_dir_for_tests(dir: Option<PathBuf>) {
 /// of them can reach `$HOME`.
 #[cfg(test)]
 fn test_dir() -> PathBuf {
-    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| env::temp_dir().join(format!("taskbar-tests-{}", std::process::id())))
         .clone()
 }
