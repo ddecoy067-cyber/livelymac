@@ -632,6 +632,11 @@ impl WallpaperStore {
             println!("LiveMac: could not save library: {error}");
             return;
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.support_dir, fs::Permissions::from_mode(0o700));
+        }
         let path = self.library_path();
         static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let temp = path.with_file_name(format!(
@@ -646,7 +651,16 @@ impl WallpaperStore {
                 return;
             }
         };
-        if let Err(error) = fs::write(&temp, text).and_then(|_| fs::rename(&temp, &path)) {
+        if let Err(error) = fs::write(&temp, text) {
+            println!("LiveMac: could not save library: {error}");
+            return;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&temp, fs::Permissions::from_mode(0o600));
+        }
+        if let Err(error) = fs::rename(&temp, &path) {
             println!("LiveMac: could not save library: {error}");
         }
     }
