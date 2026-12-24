@@ -1,0 +1,121 @@
+{
+  "format": 1,
+  "key": "8cfe365c09ae516aac75",
+  "title": "hollywood-sign",
+  "source": "local:samples/hollywood-sign.jpg",
+  "generatedAt": 1798117786,
+  "tool": "fontkit 1.0.0",
+  "family": "Hollywood Sign",
+  "characters": " DHLOWY",
+  "letters": "DHLOWY",
+  "font": {
+    "file": "HollywoodSign-Regular.ttf",
+    "family": "Hollywood Sign",
+    "style": "Regular",
+    "glyphs": 8,
+    "characters": " DHLOWY",
+    "sha256": "f66bf0c80cea26461ca2de6f9892ab241ea28f865a1e1cd336f57c3a0246169e",
+    "readBack": {
+      "family": "Hollywood Sign",
+      "glyphs": 8,
+      "missing": []
+    }
+  },
+  "extraction": {
+    "sample": "hollywood-sign.jpg",
+    "text": "HOLLYWOOD",
+    "sampleLetters": 6,
+    "pictures": [
+      {
+        "picture": "hollywood-sign.jpg",
+        "width": 1280,
+        "height": 800,
+        "hasText": true,
+        "lines": 1,
+        "letters": [
+          {
+            "letter": "H",
+            "confidence": 1.0
+          },
+          {
+            "letter": "O",
+            "confidence": 1.0
+          },
+          {
+            "letter": "L",
+            "confidence": 1.0
+          },
+          {
+            "letter": "L",
+            "confidence": 0.85
+          },
+          {
+            "letter": "Y",
+            "confidence": 1.0
+          },
+          {
+            "letter": "W",
+            "confidence": 1.0
+          },
+          {
+            "letter": "O",
+            "confidence": 0.901
+          },
+          {
+            "letter": "O",
+            "confidence": 0.936
+          },
+          {
+            "letter": "D",
+            "confidence": 1.0
+          }
+        ]
+      }
+    ],
+    "letters": "DHLOWY",
+    "sources": {
+      "D": "hollywood-sign.jpg",
+      "H": "hollywood-sign.jpg",
+      "L": "hollywood-sign.jpg",
+      "O": "hollywood-sign.jpg",
+      "W": "hollywood-sign.jpg",
+      "Y": "hollywood-sign.jpg"
+    }
+  },
+  "mainVideo": null,
+  "subsets": [],
+  "textImages": [],
+  "previews": [
+    "preview.png",
+    "images/01-hollywood-sign.jpg"
+  ],
+  "files": [
+    {
+      "path": "HollywoodSign-Regular.ttf",
+      "bytes": 11944,
+      "sha256": "f66bf0c80cea26461ca2de6f9892ab241ea28f865a1e1cd336f57c3a0246169e"
+    },
+    {
+      "path": "images/01-hollywood-sign.jpg",
+      "bytes": 1698551,
+      "sha256": "ea005958454bfcdafe2fdec5e7186b1370f057f50dc937819d76302666340dc3"
+    },
+    {
+      "path": "letters.css",
+      "bytes": 150,
+      "sha256": "e70e0aca11d707a84c83a99c1f3d6f263348848bfcecbe5755cd69f098459564"
+    },
+    {
+      "path": "letters.json",
+      "bytes": 1584,
+      "sha256": "d18e7fc3bbae41235ccb2f943238a07431c8cfc04e83ba9b4bf4ca08f3356b05"
+    },
+    {
+      "path": "preview.png",
+      "bytes": 3205,
+      "sha256": "388dd4572b338a398339e8f549330c96951e6042355eae1c3e9edf18cc3c9992"
+    }
+  ],
+  "license": "A font traced from pictures.  Use it only on pictures you have the right to use.",
+  "notes": ""
+}

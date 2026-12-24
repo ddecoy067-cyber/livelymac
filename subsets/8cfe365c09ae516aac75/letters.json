@@ -1,0 +1,80 @@
+{
+  "info": {
+    "ascender": 780,
+    "characters": " DHLOWY",
+    "descender": -220,
+    "family": "Hollywood Sign",
+    "glyphs": 8,
+    "sources": {
+      "D": "hollywood-sign.jpg",
+      "H": "hollywood-sign.jpg",
+      "L": "hollywood-sign.jpg",
+      "O": "hollywood-sign.jpg",
+      "W": "hollywood-sign.jpg",
+      "Y": "hollywood-sign.jpg"
+    },
+    "unitsPerEm": 1000,
+    "xHeight": 480
+  },
+  "key": "8cfe365c09ae516aac75",
+  "pictures": [
+    {
+      "hasText": true,
+      "height": 800,
+      "letters": [
+        {
+          "confidence": 1.0,
+          "letter": "H"
+        },
+        {
+          "confidence": 1.0,
+          "letter": "O"
+        },
+        {
+          "confidence": 1.0,
+          "letter": "L"
+        },
+        {
+          "confidence": 0.85,
+          "letter": "L"
+        },
+        {
+          "confidence": 1.0,
+          "letter": "Y"
+        },
+        {
+          "confidence": 1.0,
+          "letter": "W"
+        },
+        {
+          "confidence": 0.901,
+          "letter": "O"
+        },
+        {
+          "confidence": 0.936,
+          "letter": "O"
+        },
+        {
+          "confidence": 1.0,
+          "letter": "D"
+        }
+      ],
+      "lines": 1,
+      "picture": "hollywood-sign.jpg",
+      "width": 1280
+    }
+  ],
+  "readBack": {
+    "family": "Hollywood Sign",
+    "glyphs": 8,
+    "missing": []
+  },
+  "sources": {
+    "D": "hollywood-sign.jpg",
+    "H": "hollywood-sign.jpg",
+    "L": "hollywood-sign.jpg",
+    "O": "hollywood-sign.jpg",
+    "W": "hollywood-sign.jpg",
+    "Y": "hollywood-sign.jpg"
+  }
+}
