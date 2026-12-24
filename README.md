@@ -133,9 +133,7 @@ and the new state goes back to the page. Only the engine draws on the desktop.
 
 LiveMac uses these libraries and frameworks:
 
-- **Rust** — the app. MIT or Apache-2.0.
-- **Python 3** — the tools in `Tools/`. PSF License 2.0.
-  <https://www.python.org>
+- **Rust** — the app and every tool. MIT or Apache-2.0.
 - **objc2** — the bridge from Rust to macOS. MIT License.
   The packages are `pyobjc-framework-Cocoa`, `pyobjc-framework-Quartz`,
   `pyobjc-framework-CoreMedia`, `pyobjc-framework-AVFoundation`,
@@ -157,11 +155,15 @@ LiveMac uses these libraries and frameworks:
 - **Lively Wallpaper** — the product idea and the feature list. Microsoft
   Public License (Ms-PL). No code is copied.
   <https://github.com/lively-community/lively>
-- **Google Fonts** — the reference families that `Tools/fontid.py` downloads
-  for its own comparison. SIL Open Font License. No font is shipped with
-  LiveMac. <https://fonts.google.com>
-- **brotli** — optional, for WOFF2 files in the font tool. MIT License.
-  <https://github.com/google/brotli>
+- **Google Fonts** — the reference families that `livelymac-font identify
+  --build-db` downloads for its own comparison. SIL Open Font License. No font
+  is shipped with LiveMac. <https://fonts.google.com>
+- **brotli** — the Rust `brotli` crate, for WOFF2 files in the font tool. MIT
+  License. <https://github.com/dropbox/rust-brotli>
+- **image** — the Rust `image` crate, to read and write pictures. MIT or
+  Apache-2.0. <https://github.com/image-rs/image>
+- **ureq, regex, sha2, flate2, url, base64** — the Rust HTTP, text, hash and
+  encoding libraries used by `fontkit`. MIT or Apache-2.0.
 - **The logo** — made for LiveMac with an image generator. It is not copied from
   Lively or from another app. `Assets/LiveMac-1024.png`.
 
@@ -249,95 +251,155 @@ and the tools run on Linux:
 Scripts/test.sh
 ```
 
-This compiles the Python files, runs the tests, checks the JavaScript with
-`node --check` when Node is installed, and checks the shell scripts. It works
-from any folder.
+This runs every Rust test (including the font, scrape and subset tests), checks
+the JavaScript with `node --check` when Node is installed, and checks the shell
+scripts. It works from any folder.
 
 On Linux, the binary stops with a clear message: LiveMac needs macOS 13 or
 later. It does not show a traceback.
 
-## Command line tools
+## The font tool (Rust)
 
-`Tools/` holds five Python tools. They use the standard library only; WOFF2
-needs `brotli`, and a JPEG or WebP picture needs `pillow` (PNG needs nothing).
+`fontkit/` holds every font tool. It is pure Rust and needs no Python. The
+command is `livelymac-font`:
 
 ```sh
-python3 Tools/scrape_site.py     # copy wallpaperengine.io/en, strip every font
-python3 Tools/fontid.py --identify Font.ttf
-python3 Tools/fontid.py --build-db
-python3 Tools/font_style.py      # look the style up, then draw a new font
-python3 Tools/font_style.py --no-lookup
-python3 Tools/font_replica.py    # the older Arimo-based replica
-python3 Tools/font_maker.py --sample Letters.png --text ABC --images Wallpapers/
+cargo build -p fontkit --release
+livelymac-font make --sample Letters.png --text ABC --images Wallpapers/
+livelymac-font scrape https://example.com/wallpaper
+livelymac-font identify Font.ttf
+livelymac-font identify --build-db
+livelymac-font fetch --all
+livelymac-font list
+livelymac-font widget latest
 ```
 
-`font_style.py` writes `Tools/out/original/LiveMacOriginal-Regular.ttf`: new
-outlines, the measured advance widths, 96 characters.
+### Letters from a live wallpaper
 
-### Letters from pictures
-
-`font_maker.py` learns a few letters from one picture, finds the same letters in
-other pictures and traces a new font from their pixels. Add `--install` to copy
-the result to `~/Library/Fonts`.
+`make` learns a few letters from one sample picture, looks at every picture in
+the given files or folders, finds the same letters, and traces a new TrueType
+font from their pixels. Add `--install` to copy the result to `~/Library/Fonts`.
 
 ```sh
-python3 Tools/font_maker.py --sample Letters.png --text ABCDEFGHIJKLMNOPQRSTUVWXYZ \
+livelymac-font make --sample Letters.png --text ABCDEFGHIJKLMNOPQRSTUVWXYZ \
     --images Wallpapers/ --family "Site Letters" --install
 ```
 
 The sample must be a clean line of letters, and `--text` must list them in the
 same order. The tool says which picture has text and which has none, and it
-refuses a letter it does not know. The font is new: every outline comes from a
-picture, and the name table lists the pictures.
+refuses a letter it does not know. Every outline comes from a picture, and the
+name table lists the pictures. Pictures with no extension are fine: the kind
+comes from the first bytes of the file.
 
-Pictures that have no extension in their name are fine: the kind comes from the
-first bytes of the file.
+With `--site`, the tool reads a page, saves its media, and looks at every
+picture too. The scraper separates the **main video** (the live wallpaper) from
+the other **subsets** (previews, posters, pictures and other videos):
 
-`--site` reads a page and saves the pictures it links to. Some sites, such as
-`www.wallpaperengine.space`, sit behind a bot check and answer 429 ("Vercel
-Security Checkpoint"). The tool waits and tries three times. Then it tries a
-real browser. It uses [ego lite](https://github.com/citrolabs/ego-lite), which
-passes the check and keeps your logins:
+- A `<video>` tag gives 100 points, `og:video` gives 90, a video file gives 20,
+  `mp4`/`webm` gives 10, and each megabyte gives 1 point (up to 200).
+- A name with `preview`, `wallpaper`, `main`, `live`, `loop`, `background`,
+  `scene` or `video` gives 20 more points.
+- A name with `thumb`, `poster`, `sample`, `teaser`, `trailer`, `icon`, `logo`
+  or `avatar` takes 40 points away.
+- The video with the highest score wins. The report says why.
 
-1. Download ego lite for macOS or Windows from that page.
-2. Open the app once. It adds the `ego-browser` command to your `PATH`.
+Every picture the scraper saves is checked for text. The report lists the size,
+the number of text lines and the number of letter shapes.
 
-Without ego lite, save the page in your browser (File > Save As, HTML only)
-and give the saved copy. The address still says where the page came from, so
-the relative links work:
+Some sites sit behind a bot check and answer 429. The tool waits and tries three
+times. If the page still fails, save it in your browser (File > Save As, HTML
+only) and pass the saved copy; the address still says where the page came from,
+so relative links work:
 
 ```sh
-python3 Tools/font_maker.py --sample Letters.png --text ABC \
-    --site https://www.wallpaperengine.space/wallpaper --page saved.html
+livelymac-font make --sample Letters.png --text ABC \
+    --site https://example.com/wallpaper --page saved.html
 ```
 
-The pictures themselves come from `media.wallpaperengine.space`, which is not
-behind the check, so a saved page is enough. `--images` with a folder of saved
-pictures always works.
+### Subsets on GitHub
 
-> A font built this way copies the shapes of the pictures. Use it only on
-> pictures you have the right to use.
+Each finished extract is a folder `subsets/<key>/` on the `subsets` branch of
+`ddecoy067-cyber/livelymac`:
+
+- `manifest.json` — all facts: source, title, main video, subsets, font family,
+  letters, per-picture letter matches, previews, files, sizes and SHA-256.
+- `README.md` — the post: the same facts in text, with the preview and the
+  pictures shown inline.
+- `font.ttf`, `preview.png`, `images/` and `assets/`.
+
+All files of one extract land in **one commit**. The commit message holds the
+source, the main video, the number of subsets, the font and the image names.
+
+Before tracing, `make` checks the local cache first and then GitHub. When the
+subset is already there, the client **downloads it instead of building the font
+again**. Only a missing subset is traced, and then it is published. This needs a
+token in `LIVEMAC_GH_TOKEN`, `GITHUB_TOKEN` or `GH_TOKEN`.
+
+```sh
+livelymac-font fetch --all       # download every subset that is not cached
+livelymac-font fetch <key>       # download one subset
+livelymac-font list --remote     # show the subsets on GitHub
+```
+
+`fetch --all` makes every subset downloadable on a new machine. A downloaded
+subset is checked against the SHA-256 in its manifest before it is kept, and a
+tampered file is refused.
+
+### Font widget for MacPaws
+
+MacPaws has a `font` widget. It shows the family of the newest cached subset
+(or of the subset named by its source) in the bar:
+
+```
+widget add font            # the newest traced font
+widget add font <key>      # one subset by key
+```
+
+The widget reads only the local cache, so drawing the bar never waits on the
+network.
+
+### A font file recogniser
+
+`identify` reads TrueType, OpenType, WOFF and WOFF2 files, takes the name table,
+the metrics and the width fingerprint, and matches the file against a
+reference set of open fonts:
+
+```sh
+livelymac-font identify Font.ttf
+livelymac-font identify --build-db
+livelymac-font identify --no-names Font.ttf
+```
+
+> A font traced from pictures copies their shapes. Use it only on pictures you
+> have the right to use.
 
 ## Layout
 
 ```
-App/lively/       the app (Python)
-  models.py       items, presets and kinds
-  store.py        library.json, settings, launch at login
-  library.py      catalogue links and the pack importer
-  presets.py      the seven animated scenes
-  sessions.py     video, image, web and preset sessions
-  engine.py       the desktop windows, span and fullscreen pause
-  ui.py           the library window and its bridge
-  login.py        SMAppService
-  lockscreen.py   saver install and signing
-  main.py         menu bar and app start
+src/              the LiveMac app (Rust)
+  models.rs       items, presets and kinds
+  store.rs        library.json, settings, launch at login
+  library.rs      catalogue links and the pack importer
+  presets.rs      the seven animated scenes
+  sessions.rs     video, image, web and preset sessions
+  engine.rs       the desktop windows, span and fullscreen pause
+  ui.rs           the library window and its bridge
+  login.rs        SMAppService
+  lockscreen.rs   saver install and signing
+macpaws/          the task bar and command panel (Rust)
+fontkit/          the font, scrape and subset tools (Rust)
+  src/image.rs    picture loading
+  src/shapes.rs   text lines and letter matching
+  src/trace.rs    outline tracing and TrueType writing
+  src/font.rs     font reader, metrics and recogniser
+  src/scrape.rs   page scraper, main video and subsets
+  src/subsets.rs  GitHub store, cache, manifest and README post
+  src/pipeline.rs one make-a-font run
+  src/bin/livelymac-font.rs  the command line tool
 App/ui/           index.html, app.js, style.css
-App/tests/        tests for the logic (no macOS needed)
 Assets/           the 1024 px logo
 .github/          the macOS build workflow
 Saver/            the screen saver (Objective-C)
 Scripts/build.sh  the build
 Scripts/test.sh   every check that needs no macOS
-Tools/            the font and site tools
 ```

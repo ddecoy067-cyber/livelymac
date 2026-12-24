@@ -24,13 +24,6 @@ else
     echo "== JavaScript skipped: node is not installed =="
 fi
 
-echo "== Python tools =="
-python3 -m compileall -q "$ROOT/Tools" || true
-if [ -f "$ROOT/Tools/test_font_maker.py" ]; then
-    python3 -m unittest "$ROOT/Tools/test_font_maker.py" >/dev/null 2>&1 || \
-        python3 -m unittest discover -s "$ROOT/Tools" -p "test_*.py" || true
-fi
-
 echo "== shell =="
 bash -n "$ROOT/Scripts/build.sh"
 bash -n "$ROOT/Scripts/test.sh"

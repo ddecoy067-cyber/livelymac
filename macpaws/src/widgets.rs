@@ -29,7 +29,7 @@ pub struct Template {
 }
 
 /// The prebuilt widgets and buttons. `widget add <name>` copies one.
-pub const TEMPLATES: [Template; 14] = [
+pub const TEMPLATES: [Template; 15] = [
     Template {
         name: "clock",
         title: "Clock",
@@ -101,6 +101,14 @@ pub const TEMPLATES: [Template; 14] = [
         source: "date +%H:%M",
         command: "",
         detail: "the output of any shell command",
+    },
+    Template {
+        name: "font",
+        title: "Font",
+        kind: WidgetKind::Font,
+        source: "latest",
+        command: "",
+        detail: "the newest font traced from a wallpaper (or a subset key)",
     },
     Template {
         name: "lock",
@@ -191,7 +199,7 @@ pub fn from_template(template: &Template, extra: &str) -> Widget {
                 widget.command = extra.to_string();
             }
         }
-        WidgetKind::Shell | WidgetKind::Weather if !extra.is_empty() => {
+        WidgetKind::Shell | WidgetKind::Weather | WidgetKind::Font if !extra.is_empty() => {
             widget.source = extra.to_string();
             // The city is a better title than "Weather".
             if matches!(template.kind, WidgetKind::Weather) {
@@ -227,6 +235,7 @@ pub fn text(widget: &Widget) -> String {
         WidgetKind::Memory => sys::sys().mem().unwrap_or_else(failed),
         WidgetKind::Uptime => sys::sys().uptime().unwrap_or_else(failed),
         WidgetKind::Weather => sys::sys().weather(&widget.source).unwrap_or_else(failed),
+        WidgetKind::Font => fontkit::subsets::widget_text(&widget.source),
         WidgetKind::Shell => {
             if widget.source.trim().is_empty() {
                 widget.label()
@@ -408,6 +417,22 @@ mod tests {
         assert!(template("clock").is_some());
         assert!(template("CLOCK").is_some());
         assert!(template("nothing-like-this").is_none());
+    }
+
+    #[test]
+    fn a_font_widget_shows_a_family_or_no_font() {
+        let widget = from_template(template("font").expect("font template"), "");
+        assert_eq!(widget.kind, WidgetKind::Font);
+        assert_eq!(widget.title, "Font");
+        assert_eq!(widget.source, "latest");
+        let value = text(&widget);
+        assert!(!value.is_empty());
+        assert!(value.chars().count() <= 40);
+        let keyed = from_template(
+            template("font").expect("font template"),
+            "0123456789abcdefabcd",
+        );
+        assert_eq!(keyed.source, "0123456789abcdefabcd");
     }
 
     #[test]

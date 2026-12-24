@@ -301,6 +301,8 @@ pub enum WidgetKind {
     Weather,
     /// The output of a shell command.
     Shell,
+    /// The newest font traced from a wallpaper by LiveMac.
+    Font,
     /// An unrecognised kind from an older config file; kept so old configs
     /// still load and render as a plain button.
     #[serde(other)]
@@ -321,6 +323,7 @@ impl WidgetKind {
             WidgetKind::Uptime => "uptime",
             WidgetKind::Weather => "weather",
             WidgetKind::Shell => "shell",
+            WidgetKind::Font => "font",
             WidgetKind::Unknown => "unknown",
         }
     }
@@ -331,6 +334,7 @@ impl WidgetKind {
             WidgetKind::Button | WidgetKind::Unknown => 0,
             WidgetKind::Clock => 5,
             WidgetKind::Weather => 300,
+            WidgetKind::Font => 60,
             _ => 30,
         }
     }
