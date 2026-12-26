@@ -10,7 +10,9 @@ VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp ../target/release/macpaws "$APP/Contents/MacOS/MacPaws"
+BIN="target/release/macpaws"
+[ -f "$BIN" ] || BIN="../target/release/macpaws"
+cp "$BIN" "$APP/Contents/MacOS/MacPaws"
 cp Info.plist "$APP/Contents/Info.plist"
 # LiveMac library page, so the wallpaper window can load.
 if [ -d "../../App/ui" ]; then
