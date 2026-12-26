@@ -392,7 +392,7 @@ pub fn glyph_bytes(contours: &[Vec<(i32, i32)>]) -> Vec<u8> {
         body.extend_from_slice(&end.to_be_bytes());
     }
     body.extend_from_slice(&0u16.to_be_bytes()); // instructionLength
-    body.extend(std::iter::repeat(0x01u8).take(points.len())); // on-curve flags
+    body.resize(body.len() + points.len(), 0x01u8); // on-curve flags
     let mut px = 0i32;
     for &x in &xs {
         body.extend_from_slice(&((x - px) as i16).to_be_bytes());
@@ -490,14 +490,18 @@ pub fn build_name(entries: &BTreeMap<u16, String>) -> Vec<u8> {
 }
 
 /// The TrueType checksum: the sum of all big-endian 32-bit words.
+/// The tail is padded in a small stack buffer, so no copy of the data is made.
 pub fn checksum(data: &[u8]) -> u32 {
-    let mut padded = data.to_vec();
-    while padded.len() % 4 != 0 {
-        padded.push(0);
-    }
     let mut total: u32 = 0;
-    for chunk in padded.chunks_exact(4) {
+    let mut chunks = data.chunks_exact(4);
+    for chunk in &mut chunks {
         total = total.wrapping_add(u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    }
+    let rest = chunks.remainder();
+    if !rest.is_empty() {
+        let mut tail = [0u8; 4];
+        tail[..rest.len()].copy_from_slice(rest);
+        total = total.wrapping_add(u32::from_be_bytes(tail));
     }
     total
 }

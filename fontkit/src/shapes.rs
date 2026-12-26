@@ -5,7 +5,7 @@
 //! that reads the most letters, and compares each letter with the sample by a
 //! small grey "fingerprint" of its shape.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 use crate::image::Picture;
 
@@ -375,10 +375,24 @@ pub fn text_lines(parts: &[Part], picture: &Picture) -> Vec<Vec<Part>> {
 
 /// The shape seen as a small picture.  Size is dropped, so an A in a large
 /// wallpaper and an A in a small one look the same.
+fn ink_mask_of(part: &Part) -> (usize, usize, Vec<u8>) {
+    let width = part.width().max(1) as usize;
+    let height = part.height().max(1) as usize;
+    let mut mask = vec![0u8; width * height];
+    for &(x, y) in &part.points {
+        let ix = x - part.x0;
+        let iy = y - part.y0;
+        if ix >= 0 && iy >= 0 && (ix as usize) < width && (iy as usize) < height {
+            mask[iy as usize * width + ix as usize] = 1;
+        }
+    }
+    (width, height, mask)
+}
+
 pub fn grid_of(part: &mut Part) -> &[f32] {
     if part.grid.is_empty() {
+        let (mask_width, mask_height, mask) = ink_mask_of(part);
         let mut grid = vec![0.0f32; GRID_W * GRID_H];
-        let points: HashSet<(i32, i32)> = part.points.iter().copied().collect();
         let part_width = part.width().max(1) as f64;
         let part_height = part.height().max(1) as f64;
         for row in 0..GRID_H {
@@ -394,9 +408,18 @@ pub fn grid_of(part: &mut Part) -> &[f32] {
                 let mut inside = 0i32;
                 let mut covered = 0i32;
                 for y in y_start..y_end {
+                    let iy = y - part.y0;
+                    if iy < 0 || iy as usize >= mask_height {
+                        covered += (x_end - x_start).max(0);
+                        continue;
+                    }
                     for x in x_start..x_end {
                         covered += 1;
-                        if points.contains(&(x, y)) {
+                        let ix = x - part.x0;
+                        if ix >= 0
+                            && (ix as usize) < mask_width
+                            && mask[iy as usize * mask_width + ix as usize] != 0
+                        {
                             inside += 1;
                         }
                     }
@@ -416,11 +439,19 @@ pub fn grid_of(part: &mut Part) -> &[f32] {
 
 /// Background islands that are fully inside the shape: the two in B, one in o.
 pub fn count_holes(part: &Part) -> i32 {
-    let points: HashSet<(i32, i32)> = part.points.iter().copied().collect();
-    let width = part.width() + 2;
-    let height = part.height() + 2;
+    let (part_width, part_height, ink) = ink_mask_of(part);
+    let width = part_width as i32 + 2;
+    let height = part_height as i32 + 2;
     let mut outside = vec![0u8; (width * height) as usize];
-    let is_ink = |x: i32, y: i32| points.contains(&(x - 1 + part.x0, y - 1 + part.y0));
+    let is_ink = |x: i32, y: i32| {
+        let ix = x - 1;
+        let iy = y - 1;
+        ix >= 0
+            && iy >= 0
+            && (ix as usize) < part_width
+            && (iy as usize) < part_height
+            && ink[iy as usize * part_width + ix as usize] != 0
+    };
     let mut stack: Vec<(i32, i32)> = vec![(0, 0)];
     outside[0] = 1;
     while let Some((x, y)) = stack.pop() {

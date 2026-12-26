@@ -1,6 +1,6 @@
 //! Font tools for LiveMac, written in Rust only.
 //!
-//! The crate has five parts:
+//! The crate has seven parts:
 //!
 //! * [`image`] loads pictures into a small grey image.
 //! * [`shapes`] finds text lines and letters in a picture.

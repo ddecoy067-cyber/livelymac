@@ -8,7 +8,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
+use std::net::ToSocketAddrs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
@@ -89,9 +91,52 @@ struct Candidate {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(30))
-        .build()
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT
+        .get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .timeout(Duration::from_secs(30))
+                .redirects(0)
+                .build()
+        })
+        .clone()
+}
+
+fn ipv4_allowed(v4: std::net::Ipv4Addr) -> bool {
+    let [a, b, ..] = v4.octets();
+    !(a == 0
+        || a == 10
+        || a == 127
+        || a >= 224
+        || (a == 100 && (b & 0xC0) == 64)
+        || (a == 169 && b == 254)
+        || (a == 172 && (b & 0xF0) == 16)
+        || (a == 192 && b == 168)
+        || (a == 192 && b == 0)
+        || (a == 198 && (b == 18 || b == 19))
+        || (a == 198 && b == 51)
+        || (a == 203 && b == 0))
+}
+
+fn ip_allowed(address: std::net::IpAddr) -> bool {
+    match address {
+        std::net::IpAddr::V4(v4) => ipv4_allowed(v4),
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return ipv4_allowed(v4);
+            }
+            if let Some(v4) = v6.to_ipv4() {
+                return ipv4_allowed(v4);
+            }
+            let first = v6.segments()[0];
+            let loopback =
+                v6 == std::net::Ipv6Addr::LOCALHOST || v6 == std::net::Ipv6Addr::UNSPECIFIED;
+            !(loopback
+                || (first & 0xFE00) == 0xFC00
+                || (first & 0xFFC0) == 0xFE80
+                || (first & 0xFF00) == 0xFF00)
+        }
+    }
 }
 
 /// True for an address the scraper may read.  Local and private hosts are
@@ -115,35 +160,73 @@ pub fn allowed_url(url: &str) -> bool {
     {
         return false;
     }
-    if let Ok(address) = name.parse::<std::net::IpAddr>() {
-        return match address {
-            std::net::IpAddr::V4(v4) => {
-                let [a, b, ..] = v4.octets();
-                !(a == 0
-                    || a == 10
-                    || a == 127
-                    || a >= 224
-                    || (a == 100 && (b & 0xC0) == 64)
-                    || (a == 169 && b == 254)
-                    || (a == 172 && (b & 0xF0) == 16)
-                    || (a == 192 && b == 168)
-                    || (a == 192 && b == 0)
-                    || (a == 198 && (b == 18 || b == 19))
-                    || (a == 198 && b == 51)
-                    || (a == 203 && b == 0))
-            }
-            std::net::IpAddr::V6(v6) => {
-                let first = v6.segments()[0];
-                let loopback =
-                    v6 == std::net::Ipv6Addr::LOCALHOST || v6 == std::net::Ipv6Addr::UNSPECIFIED;
-                !(loopback
-                    || (first & 0xFE00) == 0xFC00
-                    || (first & 0xFFC0) == 0xFE80
-                    || (first & 0xFF00) == 0xFF00)
-            }
-        };
+    if let Ok(address) = bare_host(&name).parse::<std::net::IpAddr>() {
+        return ip_allowed(address);
     }
     true
+}
+
+/// Host text without the brackets that an IPv6 literal has.
+fn bare_host(name: &str) -> &str {
+    name.strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(name)
+}
+
+/// Check the addresses a host name points at.  A public name that points at
+/// a local or private address is refused.
+fn resolved_allowed(url: &str) -> Result<(), String> {
+    let Ok(parsed) = Url::parse(url) else {
+        return Err(format!("refused address: {url}"));
+    };
+    let Some(host) = parsed.host_str() else {
+        return Err(format!("refused address: {url}"));
+    };
+    let name = host.trim_end_matches('.').to_ascii_lowercase();
+    if bare_host(&name).parse::<std::net::IpAddr>().is_ok() {
+        return Ok(());
+    }
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    let addresses = (bare_host(&name), port)
+        .to_socket_addrs()
+        .map_err(|error| format!("cannot find the address of {host}: {error}"))?;
+    let mut any = false;
+    for address in addresses {
+        any = true;
+        if !ip_allowed(address.ip()) {
+            return Err(format!(
+                "refused address: {url} points at a local or private host"
+            ));
+        }
+    }
+    if !any {
+        return Err(format!("cannot find the address of {host}"));
+    }
+    Ok(())
+}
+
+fn check_url(url: &str, allow_local: bool) -> Result<(), String> {
+    if allow_local {
+        return Ok(());
+    }
+    if !allowed_url(url) {
+        return Err(format!("refused address: {url}"));
+    }
+    resolved_allowed(url)
+}
+
+/// The target of one redirect, refused when it leaves the public web.
+fn redirect_url(from: &str, location: &str, allow_local: bool) -> Result<String, String> {
+    let base = Url::parse(from).map_err(|_| format!("bad address: {from}"))?;
+    let next = base
+        .join(location.trim())
+        .map_err(|error| format!("bad redirect from {from}: {error}"))?;
+    if !matches!(next.scheme(), "http" | "https") {
+        return Err(format!("refused redirect address: {next}"));
+    }
+    let next = next.to_string();
+    check_url(&next, allow_local).map_err(|_| format!("refused redirect address: {next}"))?;
+    Ok(next)
 }
 
 pub struct Fetched {
@@ -162,67 +245,84 @@ fn fetch_url_inner(
     attempts: u32,
     allow_local: bool,
 ) -> Result<Fetched, String> {
-    if !allow_local && !allowed_url(url) {
-        return Err(format!("refused address: {url}"));
-    }
+    check_url(url, allow_local)?;
     let client = agent();
     let mut problem = String::from("no answer");
     for attempt in 0..attempts.max(1) {
-        let answer = client
-            .get(url)
-            .set("User-Agent", BROWSER_UA)
-            .set(
-                "Accept",
-                "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-            )
-            .set("Accept-Language", "en-US,en;q=0.9")
-            .call();
-        match answer {
-            Ok(response) => {
-                let content_type = response.content_type().to_string();
-                if let Some(length) = response
-                    .header("Content-Length")
-                    .and_then(|value| value.parse::<usize>().ok())
-                {
-                    if length > max_bytes {
-                        return Err(format!("{url} is larger than the limit"));
+        let mut current = url.to_string();
+        let mut redirects = 0usize;
+        loop {
+            let answer = client
+                .get(&current)
+                .set("User-Agent", BROWSER_UA)
+                .set(
+                    "Accept",
+                    "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+                )
+                .set("Accept-Language", "en-US,en;q=0.9")
+                .call();
+            match answer {
+                Ok(response) => {
+                    let content_type = response.content_type().to_string();
+                    if let Some(length) = response
+                        .header("Content-Length")
+                        .and_then(|value| value.parse::<usize>().ok())
+                    {
+                        if length > max_bytes {
+                            return Err(format!("{current} is larger than the limit"));
+                        }
                     }
+                    let mut bytes = Vec::new();
+                    response
+                        .into_reader()
+                        .take(max_bytes as u64 + 1)
+                        .read_to_end(&mut bytes)
+                        .map_err(|error| format!("cannot read {current}: {error}"))?;
+                    if bytes.len() > max_bytes {
+                        return Err(format!("{current} is larger than the limit"));
+                    }
+                    return Ok(Fetched {
+                        bytes,
+                        content_type,
+                    });
                 }
-                let mut bytes = Vec::new();
-                response
-                    .into_reader()
-                    .take(max_bytes as u64 + 1)
-                    .read_to_end(&mut bytes)
-                    .map_err(|error| format!("cannot read {url}: {error}"))?;
-                if bytes.len() > max_bytes {
-                    return Err(format!("{url} is larger than the limit"));
+                Err(ureq::Error::Status(code, response))
+                    if matches!(code, 301 | 302 | 303 | 307 | 308) =>
+                {
+                    let Some(location) = response.header("Location") else {
+                        problem = format!("HTTP {code} without a redirect target");
+                        return Err(format!("could not read {url}: {problem}"));
+                    };
+                    redirects += 1;
+                    if redirects > 5 {
+                        return Err(format!("too many redirects from {url}"));
+                    }
+                    current = redirect_url(&current, location, allow_local)?;
                 }
-                return Ok(Fetched {
-                    bytes,
-                    content_type,
-                });
-            }
-            Err(ureq::Error::Status(code, response)) => {
-                problem = format!("HTTP {code}");
-                if !matches!(code, 403 | 429 | 503) || attempt + 1 >= attempts.max(1) {
+                Err(ureq::Error::Status(code, response)) => {
+                    problem = format!("HTTP {code}");
+                    if !matches!(code, 403 | 429 | 503) || attempt + 1 >= attempts.max(1) {
+                        return Err(format!("could not read {url}: {problem}"));
+                    }
+                    let wait = response
+                        .header("Retry-After")
+                        .and_then(|value| value.trim().parse::<u64>().ok())
+                        .unwrap_or(1u64 << attempt.min(3))
+                        .min(8);
+                    if wait > 0 {
+                        std::thread::sleep(Duration::from_secs(wait));
+                    }
                     break;
                 }
-                let wait = response
-                    .header("Retry-After")
-                    .and_then(|value| value.trim().parse::<u64>().ok())
-                    .unwrap_or(1u64 << attempt.min(3))
-                    .min(8);
-                if wait > 0 {
+                Err(error) => {
+                    problem = error.to_string();
+                    if attempt + 1 >= attempts.max(1) {
+                        return Err(format!("could not read {url}: {problem}"));
+                    }
+                    let wait = (1u64 << attempt.min(3)).min(8);
                     std::thread::sleep(Duration::from_secs(wait));
-                }
-            }
-            Err(error) => {
-                problem = error.to_string();
-                if attempt + 1 >= attempts.max(1) {
                     break;
                 }
-                let wait = (1u64 << attempt.min(3)).min(8);
-                std::thread::sleep(Duration::from_secs(wait));
             }
         }
     }
@@ -261,11 +361,18 @@ fn page_html_inner(url: &str, saved: Option<&Path>, allow_local: bool) -> Result
     }
 }
 
+fn regex(pattern: &'static str, cell: &'static OnceLock<Regex>) -> &'static Regex {
+    cell.get_or_init(|| Regex::new(pattern).expect("scrape regex"))
+}
+
 fn attr_urls(html: &str) -> Vec<(String, Hints)> {
+    static ATTR: OnceLock<Regex> = OnceLock::new();
+    static SRCSET: OnceLock<Regex> = OnceLock::new();
     let mut found: Vec<(String, Hints)> = Vec::new();
-    let Ok(attr) = Regex::new(r#"(?i)\b(src|href|data-src|poster)\s*=\s*["']([^"']+)["']"#) else {
-        return found;
-    };
+    let attr = regex(
+        r#"(?i)\b(src|href|data-src|poster)\s*=\s*["']([^"']+)["']"#,
+        &ATTR,
+    );
     for capture in attr.captures_iter(html) {
         let name = capture[1].to_ascii_lowercase();
         let value = capture[2].trim();
@@ -279,13 +386,12 @@ fn attr_urls(html: &str) -> Vec<(String, Hints)> {
         let candidate = value.split_whitespace().next().unwrap_or(value);
         found.push((candidate.to_string(), hints));
     }
-    if let Ok(srcset) = Regex::new(r#"(?i)\bsrcset\s*=\s*["']([^"']+)["']"#) {
-        for capture in srcset.captures_iter(html) {
-            for part in capture[1].split(',') {
-                let candidate = part.trim().split_whitespace().next().unwrap_or("");
-                if !candidate.is_empty() {
-                    found.push((candidate.to_string(), Hints::default()));
-                }
+    let srcset = regex(r#"(?i)\bsrcset\s*=\s*["']([^"']+)["']"#, &SRCSET);
+    for capture in srcset.captures_iter(html) {
+        for part in capture[1].split(',') {
+            let candidate = part.trim().split_whitespace().next().unwrap_or("");
+            if !candidate.is_empty() {
+                found.push((candidate.to_string(), Hints::default()));
             }
         }
     }
@@ -322,72 +428,73 @@ fn collect_candidates(html: &str, base: &Url) -> Vec<Candidate> {
         entry.merge(hints);
     };
 
+    static VIDEO_BLOCK: OnceLock<Regex> = OnceLock::new();
+    static SOURCE: OnceLock<Regex> = OnceLock::new();
+    static META: OnceLock<Regex> = OnceLock::new();
     // A <video> block and its <source> children are the strongest hint.
-    if let Ok(video_block) = Regex::new(r"(?is)<video\b[^>]*>.*?</video>") {
-        for block in video_block.find_iter(html) {
-            let text = block.as_str();
-            for (raw, _) in attr_urls(text) {
-                add(
-                    &raw,
-                    Hints {
-                        explicit_video: true,
-                        ..Hints::default()
-                    },
-                );
-            }
-        }
-    }
-    if let Ok(source) = Regex::new(r#"(?is)<source\b[^>]*\bsrc\s*=\s*["']([^"']+)["']"#) {
-        for capture in source.captures_iter(html) {
-            let raw = &capture[1];
-            let lower = raw.to_ascii_lowercase();
-            let video = VIDEO_EXT
-                .iter()
-                .any(|ext| lower.contains(&format!(".{ext}")));
+    let video_block = regex(r"(?is)<video\b[^>]*>.*?</video>", &VIDEO_BLOCK);
+    for block in video_block.find_iter(html) {
+        let text = block.as_str();
+        for (raw, _) in attr_urls(text) {
             add(
-                raw,
+                &raw,
                 Hints {
-                    explicit_video: video,
+                    explicit_video: true,
                     ..Hints::default()
                 },
             );
         }
     }
+    let source = regex(
+        r#"(?is)<source\b[^>]*\bsrc\s*=\s*["']([^"']+)["']"#,
+        &SOURCE,
+    );
+    for capture in source.captures_iter(html) {
+        let raw = &capture[1];
+        let video = VIDEO_EXT.contains(&extension_of(raw).as_str());
+        add(
+            raw,
+            Hints {
+                explicit_video: video,
+                ..Hints::default()
+            },
+        );
+    }
     // Open Graph and Twitter cards name the preview video and picture.
-    if let Ok(meta) = Regex::new(r"(?is)<meta\b[^>]*>") {
-        for tag in meta.find_iter(html) {
-            let text = tag.as_str();
-            let lower = text.to_ascii_lowercase();
-            let Some(content_at) = lower.find("content=") else {
-                continue;
-            };
-            let rest = &text[content_at + 8..];
-            let quote = rest.chars().next().unwrap_or('"');
-            if quote != '"' && quote != '\'' {
-                continue;
-            }
-            let Some(end) = rest[1..].find(quote) else {
-                continue;
-            };
-            let content = &rest[1..1 + end];
-            if lower.contains("og:video") || lower.contains("twitter:player") {
-                add(
-                    content,
-                    Hints {
-                        og_video: true,
-                        explicit_video: true,
-                        ..Hints::default()
-                    },
-                );
-            } else if lower.contains("og:image") || lower.contains("twitter:image") {
-                add(
-                    content,
-                    Hints {
-                        og_image: true,
-                        ..Hints::default()
-                    },
-                );
-            }
+    let meta = regex(r"(?is)<meta\b[^>]*>", &META);
+    for tag in meta.find_iter(html) {
+        let text = tag.as_str();
+        let lower = text.to_ascii_lowercase();
+        let Some(content_at) = lower.find("content=") else {
+            continue;
+        };
+        let rest = &text[content_at + 8..];
+        let quote = match rest.chars().next() {
+            Some(ch) if ch == '"' || ch == '\'' => ch,
+            _ => continue,
+        };
+        let after = &rest[quote.len_utf8()..];
+        let Some(end) = after.find(quote) else {
+            continue;
+        };
+        let content = &after[..end];
+        if lower.contains("og:video") || lower.contains("twitter:player") {
+            add(
+                content,
+                Hints {
+                    og_video: true,
+                    explicit_video: true,
+                    ..Hints::default()
+                },
+            );
+        } else if lower.contains("og:image") || lower.contains("twitter:image") {
+            add(
+                content,
+                Hints {
+                    og_image: true,
+                    ..Hints::default()
+                },
+            );
         }
     }
     for (raw, hints) in attr_urls(html) {
@@ -594,9 +701,9 @@ fn scrape_inner(
         return Err(format!("refused address: {url}"));
     }
     let html = page_html_inner(url, saved, allow_local)?;
-    let title = Regex::new(r"(?is)<title\b[^>]*>(.*?)</title>")
-        .ok()
-        .and_then(|regex| regex.captures(&html))
+    static TITLE: OnceLock<Regex> = OnceLock::new();
+    let title = regex(r"(?is)<title\b[^>]*>(.*?)</title>", &TITLE)
+        .captures(&html)
         .map(|capture| {
             capture[1]
                 .split_whitespace()
@@ -610,6 +717,11 @@ fn scrape_inner(
 
     let candidates = collect_candidates(&html, &base);
     let assets_dir = out_dir.join("assets");
+    // A new scrape replaces the old assets, so no file from an earlier run stays.
+    if assets_dir.exists() {
+        std::fs::remove_dir_all(&assets_dir)
+            .map_err(|error| format!("cannot clear {}: {error}", assets_dir.display()))?;
+    }
     std::fs::create_dir_all(&assets_dir)
         .map_err(|error| format!("cannot make {}: {error}", assets_dir.display()))?;
 
@@ -938,8 +1050,34 @@ mod tests {
         assert!(!allowed_url("http://127.0.0.1/x"));
         assert!(!allowed_url("http://localhost/x"));
         assert!(!allowed_url("http://192.168.1.2/x"));
+        assert!(!allowed_url("http://[::1]/x"));
+        assert!(!allowed_url("http://[fe80::1]/x"));
+        assert!(!allowed_url("http://[fd00::1]/x"));
+        assert!(!allowed_url("http://[::ffff:127.0.0.1]/x"));
+        assert!(!allowed_url("http://[::ffff:192.168.1.2]/x"));
+        assert!(!allowed_url("http://[::ffff:10.0.0.1]/x"));
+        assert!(!allowed_url("http://[::127.0.0.1]/x"));
         assert!(!allowed_url("file:///etc/passwd"));
         assert!(allowed_url("https://example.com/page"));
+        assert!(allowed_url("http://[::ffff:8.8.8.8]/x"));
+    }
+
+    #[test]
+    fn a_redirect_to_a_local_address_is_refused() {
+        assert!(
+            redirect_url("https://example.com/page", "http://127.0.0.1/secret", false).is_err()
+        );
+        assert!(redirect_url(
+            "https://example.com/page",
+            "http://[::ffff:127.0.0.1]/secret",
+            false
+        )
+        .is_err());
+        assert!(redirect_url("https://example.com/page", "file:///etc/passwd", false).is_err());
+        assert_eq!(
+            redirect_url("https://example.com/page", "/next", true).expect("redirect"),
+            "https://example.com/next"
+        );
     }
 
     #[test]
@@ -966,6 +1104,9 @@ mod tests {
             .find(|row| row.url.ends_with("live.mp4"))
             .unwrap();
         assert!(live.hints.og_video && live.hints.explicit_video);
+        // A meta tag with a non-ASCII first character must not panic.
+        let odd = r#"<meta property="og:video" content=“bad”><meta content="ok">"#;
+        let _ = collect_candidates(odd, &base);
     }
 
     #[test]

@@ -375,12 +375,10 @@ fn store_from_args(args: &[String]) -> Result<GitHubStore, String> {
         }
         at += 1;
     }
-    let env_store = GitHubStore::from_env();
     let (owner, name) = repo.split_once('/').ok_or("--repo needs owner/repo")?;
     if owner.is_empty() || name.is_empty() {
         return Err("--repo needs owner/repo".into());
     }
-    let _ = env_store;
     let token = ["LIVEMAC_GH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"]
         .iter()
         .filter_map(|name| std::env::var(name).ok())

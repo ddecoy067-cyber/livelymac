@@ -27,12 +27,56 @@ pub const DEFAULT_REPO: &str = "ddecoy067-cyber/livelymac";
 pub const DEFAULT_BRANCH: &str = "subsets";
 pub const FORMAT_VERSION: u32 = 1;
 
+fn hex(digest: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(digest.len() * 2);
+    for &byte in digest {
+        out.push(DIGITS[(byte >> 4) as usize] as char);
+        out.push(DIGITS[(byte & 0x0F) as usize] as char);
+    }
+    out
+}
+
 /// SHA-256 of some bytes, as lower-case hex.
 pub fn sha256_hex(data: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(data);
-    let digest = hasher.finalize();
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    hex(&hasher.finalize())
+}
+
+/// SHA-256 of a file, read in small chunks so a large file never fills memory.
+pub fn sha256_file(path: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hex(&hasher.finalize()))
+}
+
+/// Size and SHA-256 of a file, in one streaming pass.
+fn file_size_and_sha256(path: &Path) -> Result<(u64, String), String> {
+    let mut file = std::fs::File::open(path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut size = 0u64;
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        size += read as u64;
+        hasher.update(&buffer[..read]);
+    }
+    Ok((size, hex(&hasher.finalize())))
 }
 
 /// A short, stable key for one source.  Twenty hex characters are enough to
@@ -201,12 +245,11 @@ impl SubsetManifest {
             if !safe_relative(&relative) {
                 return Err(format!("unsafe file path in subset: {relative}"));
             }
-            let data = std::fs::read(out_dir.join(&relative))
-                .map_err(|error| format!("cannot read subset file {relative}: {error}"))?;
+            let (bytes, sha256) = file_size_and_sha256(&out_dir.join(&relative))?;
             files.push(SubsetFile {
                 path: relative,
-                bytes: data.len() as u64,
-                sha256: sha256_hex(&data),
+                bytes,
+                sha256,
             });
         }
         manifest.files = files;
@@ -439,6 +482,8 @@ pub struct GitHubStore {
     pub branch: String,
     token: Option<String>,
     pub api: String,
+    // One agent keeps the TLS setup and connections across all GitHub calls.
+    client: ureq::Agent,
 }
 
 impl GitHubStore {
@@ -449,6 +494,9 @@ impl GitHubStore {
             branch: branch.to_string(),
             token,
             api: "https://api.github.com".into(),
+            client: ureq::AgentBuilder::new()
+                .timeout(Duration::from_secs(30))
+                .build(),
         }
     }
 
@@ -477,20 +525,13 @@ impl GitHubStore {
         self.token.is_some()
     }
 
-    fn agent() -> ureq::Agent {
-        ureq::AgentBuilder::new()
-            .timeout(Duration::from_secs(30))
-            .build()
-    }
-
     fn request(&self, method: &str, url: &str) -> ureq::Request {
-        let client = Self::agent();
         let mut request = match method {
-            "POST" => client.post(url),
-            "PATCH" => client.patch(url),
-            "PUT" => client.put(url),
-            "DELETE" => client.delete(url),
-            _ => client.get(url),
+            "POST" => self.client.post(url),
+            "PATCH" => self.client.patch(url),
+            "PUT" => self.client.put(url),
+            "DELETE" => self.client.delete(url),
+            _ => self.client.get(url),
         };
         request = request
             .set("User-Agent", "livelymac-fontkit")
@@ -1021,23 +1062,8 @@ pub fn fetch_all(store: &dyn RemoteStore, root: &Path) -> Vec<(String, Result<Pa
         if !is_key(&key) {
             continue;
         }
+        // `download_subset` already adds the index row for a new subset.
         let result = download_subset(&key, store, root);
-        if let Ok(path) = &result {
-            if let Ok(bytes) = std::fs::read(path.join("manifest.json")) {
-                if let Ok(manifest) = serde_json::from_slice::<SubsetManifest>(&bytes) {
-                    let _ = update_index(
-                        root,
-                        IndexEntry {
-                            key: manifest.key,
-                            title: manifest.title,
-                            family: manifest.family,
-                            source: manifest.source,
-                            updated_at: now(),
-                        },
-                    );
-                }
-            }
-        }
         found.push((key, result));
     }
     found
@@ -1066,6 +1092,13 @@ pub fn publish_subset(
         }
         let data = std::fs::read(out_dir.join(&file.path))
             .map_err(|error| format!("cannot read {}: {error}", file.path))?;
+        // Never publish a file that does not match what the manifest promises.
+        if data.len() as u64 != file.bytes || sha256_hex(&data) != file.sha256 {
+            return Err(format!(
+                "the subset file {} does not match its hash",
+                file.path
+            ));
+        }
         files.push((format!("{prefix}/{}", file.path), data));
     }
     let message = commit_message(manifest);
@@ -1338,6 +1371,18 @@ mod tests {
         assert!(download_subset(&key, &Arc::clone(&remote), &cache).is_err());
         assert!(cached_subset(&cache, &key).is_none());
         let _ = std::fs::remove_dir_all(&cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_changed_file_is_not_published() {
+        let dir = std::env::temp_dir().join(format!("fontkit-publish-{}", std::process::id()));
+        let key = key_for_source("https://example.com/publish");
+        let row = make_folder(&dir, &key, "Publish");
+        let remote = Arc::new(MemoryStore::default());
+        std::fs::write(dir.join("font.ttf"), b"changed!!").unwrap();
+        assert!(publish_subset(&dir, &row, &Arc::clone(&remote)).is_err());
+        assert!(remote.files.lock().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

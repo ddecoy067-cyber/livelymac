@@ -6,7 +6,7 @@
 //! subset is missing does this crate build it, and then it publishes it so the
 //! next person can download it.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
@@ -97,23 +97,24 @@ pub fn source_key(req: &MakeRequest) -> String {
     if let Some(site) = &req.site {
         parts.push(format!("site:{}", site.trim()));
     }
+    // Files are hashed in small chunks, so a large picture never sits in memory
+    // just to make the key.
     if let Some(page) = &req.page {
-        if let Ok(bytes) = std::fs::read(page) {
-            parts.push(format!("page:{}", sha256_hex(&bytes)));
+        if let Ok(digest) = subsets::sha256_file(page) {
+            parts.push(format!("page:{digest}"));
         }
     }
     parts.push(format!("text:{}", req.text));
     parts.push(format!("family:{}", req.family));
-    if let Ok(bytes) = std::fs::read(&req.sample) {
-        parts.push(format!("sample:{}", sha256_hex(&bytes)));
+    if let Ok(digest) = subsets::sha256_file(&req.sample) {
+        parts.push(format!("sample:{digest}"));
     }
     for path in &req.images {
         if path.is_file() {
-            if let Ok(bytes) = std::fs::read(path) {
+            if let Ok(digest) = subsets::sha256_file(path) {
                 parts.push(format!(
-                    "image:{}:{}",
-                    path.file_name().unwrap_or_default().to_string_lossy(),
-                    sha256_hex(&bytes)
+                    "image:{}:{digest}",
+                    path.file_name().unwrap_or_default().to_string_lossy()
                 ));
             }
         } else if path.is_dir() {
@@ -122,13 +123,15 @@ pub fn source_key(req: &MakeRequest) -> String {
                 for entry in entries.flatten() {
                     let entry_path = entry.path();
                     if entry_path.is_file() && is_picture_path(&entry_path) {
-                        let len = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
-                        names.push(format!("{}:{len}", entry.file_name().to_string_lossy()));
+                        if let Ok(digest) = subsets::sha256_file(&entry_path) {
+                            names.push(format!("{}:{digest}", entry.file_name().to_string_lossy()));
+                        }
                     }
                 }
             }
             names.sort();
-            parts.push(format!("folder:{}:{}", path.display(), names.join(",")));
+            // The key depends on the pictures, not on where the folder is.
+            parts.push(format!("folder:{}", names.join(",")));
         }
     }
     key_for_source(&parts.join("|"))
@@ -249,6 +252,9 @@ fn cached_report(key: &str, dir: &Path, req: &MakeRequest) -> Result<MakeReport,
         .as_ref()
         .map(|font| font.file.clone())
         .unwrap_or_else(|| "font.ttf".into());
+    if !subsets::safe_relative(&font_name) {
+        return Err(format!("unsafe font path in subset: {font_name}"));
+    }
     let font_path = dir.join(&font_name);
     let mut install_path = None;
     let mut install_error = None;
@@ -615,7 +621,10 @@ fn extract(req: &MakeRequest, key: &str) -> Result<MakeReport, String> {
         });
     let source_text = match (&req.site, &scrape_report) {
         (Some(site), _) => site.clone(),
-        (None, _) => format!("local:{}", req.sample.display()),
+        (None, _) => format!(
+            "local:{}",
+            req.sample.file_name().unwrap_or_default().to_string_lossy()
+        ),
     };
     let mut manifest = Manifest {
         format: FORMAT_VERSION,
@@ -694,24 +703,16 @@ fn render_preview(letters: &BTreeMap<char, Part>) -> Result<Vec<u8>, String> {
     const CELL_H: usize = 96;
     const GAP: usize = 12;
     const MARGIN: usize = 16;
-    struct Cell {
-        part: Part,
-        points: HashSet<(i32, i32)>,
+    struct Cell<'a> {
+        part: &'a Part,
         width: usize,
-        height: usize,
     }
     let mut cells: Vec<Cell> = Vec::new();
     for (_ch, part) in letters {
-        let height = CELL_H;
         let width = ((part.width() as f64 * CELL_H as f64 / part.height().max(1) as f64).round()
             as usize)
             .clamp(8, 160);
-        cells.push(Cell {
-            part: part.clone(),
-            points: part.points.iter().copied().collect(),
-            width,
-            height,
-        });
+        cells.push(Cell { part, width });
     }
     if cells.is_empty() {
         return Err("there are no letters to draw".into());
@@ -724,19 +725,18 @@ fn render_preview(letters: &BTreeMap<char, Part>) -> Result<Vec<u8>, String> {
     }
     let mut gray = vec![255u8; total_width * total_height];
     let mut left = MARGIN;
+    // Draw each ink point straight into the strip, one step per point, instead
+    // of testing every strip pixel against a set of points.
     for cell in &cells {
-        let source_h = cell.part.height().max(1) as f64;
-        let source_w = cell.part.width().max(1) as f64;
-        for py in 0..cell.height {
-            let sy = cell.part.y0 + ((py as f64 * source_h / cell.height as f64).floor() as i32);
-            for px in 0..cell.width {
-                let sx = cell.part.x0 + ((px as f64 * source_w / cell.width as f64).floor() as i32);
-                if cell.points.contains(&(sx, sy)) {
-                    let x = left + px;
-                    let y = MARGIN + py;
-                    gray[y * total_width + x] = 0;
-                }
-            }
+        let part = cell.part;
+        let source_w = part.width().max(1) as f64;
+        let source_h = part.height().max(1) as f64;
+        for &(sx, sy) in &part.points {
+            let px = (((sx - part.x0) as f64 * cell.width as f64 / source_w).floor() as isize)
+                .clamp(0, cell.width as isize - 1) as usize;
+            let py = (((sy - part.y0) as f64 * CELL_H as f64 / source_h).floor() as isize)
+                .clamp(0, CELL_H as isize - 1) as usize;
+            gray[(MARGIN + py) * total_width + left + px] = 0;
         }
         left += cell.width + GAP;
     }
@@ -851,6 +851,7 @@ mod tests {
         let manifest = report.manifest.clone();
         assert_eq!(manifest.family, "Test Traced");
         assert_eq!(manifest.letters, "ABC");
+        assert_eq!(manifest.source, "local:sample.png");
         assert_eq!(
             manifest.font.as_ref().map(|f| f.family.as_str()),
             Some("Test Traced")
@@ -866,6 +867,78 @@ mod tests {
         assert!(second.from_cache);
         assert!(second.font_path.is_file());
         assert_eq!(second.font_path.file_name(), report.font_path.file_name());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_folder_key_follows_the_picture_content() {
+        let dir = std::env::temp_dir().join(format!("fontkit-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let sample = sample_png(&dir, "ABC");
+        let pictures = dir.join("pictures");
+        std::fs::create_dir_all(&pictures).expect("dir");
+        let picture = pictures.join("one.png");
+        std::fs::write(
+            &picture,
+            image::encode_png(&line_of("ABC", 6, 10)).expect("png"),
+        )
+        .expect("write");
+        let mut req = MakeRequest::new(&sample, "ABC", dir.join("out"));
+        req.images = vec![pictures.clone()];
+        let first = source_key(&req);
+        let mut changed = line_of("ABC", 6, 10);
+        changed.gray[0] = 0;
+        std::fs::write(&picture, image::encode_png(&changed).expect("png")).expect("write");
+        let second = source_key(&req);
+        assert_ne!(first, second);
+        // The same pictures in a folder with another name give the same key.
+        let other = dir.join("elsewhere");
+        std::fs::create_dir_all(&other).expect("dir");
+        std::fs::copy(&picture, other.join("one.png")).expect("copy");
+        let mut moved = MakeRequest::new(&sample, "ABC", dir.join("out"));
+        moved.images = vec![other];
+        assert_eq!(source_key(&moved), second);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_manifest_font_path_cannot_leave_the_subset_folder() {
+        let dir = std::env::temp_dir().join(format!("fontkit-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let subset = dir.join("subset");
+        let key = "0123456789abcdefabcd";
+        let manifest = Manifest {
+            format: FORMAT_VERSION,
+            key: key.into(),
+            title: "Path Test".into(),
+            source: "local:sample.png".into(),
+            generated_at: 0,
+            tool: TOOL_VERSION.into(),
+            family: "Path Test".into(),
+            characters: "".into(),
+            letters: "".into(),
+            font: Some(FontReport {
+                file: "../outside.ttf".into(),
+                family: "Path Test".into(),
+                style: "Regular".into(),
+                glyphs: 0,
+                characters: "".into(),
+                sha256: "".into(),
+                read_back: json!(null),
+            }),
+            extraction: None,
+            main_video: None,
+            subsets: Vec::new(),
+            text_images: Vec::new(),
+            previews: Vec::new(),
+            files: Vec::new(),
+            license: "".into(),
+            notes: "".into(),
+        };
+        subsets::write_subset_files(&subset, &manifest).expect("write");
+        let req = MakeRequest::new(dir.join("sample.png"), "ABC", dir.join("out"));
+        assert!(cached_report(key, &subset, &req).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

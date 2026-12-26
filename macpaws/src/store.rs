@@ -40,6 +40,11 @@ pub fn current() -> Config {
 /// config in place and returns `false`.
 pub fn reload() -> bool {
     let _lock = acquire_config_lock().ok();
+    reload_locked()
+}
+
+/// The body of `reload`, for callers that already hold the config lock.
+fn reload_locked() -> bool {
     // A failed reload (missing or unreadable file) keeps the last good config,
     // so a half-written file can never wipe the live settings. Defaults only
     // appear on the very first load, when there is no config in memory yet.
@@ -461,7 +466,9 @@ pub fn reload_if_changed() -> bool {
     if *BAD_RELOAD.lock().unwrap() == Some(mtime) {
         return false;
     }
-    if reload() {
+    // This function already holds the config lock, so it must not call
+    // `reload` again: that would wait for the lock to go stale.
+    if reload_locked() {
         *BAD_RELOAD.lock().unwrap() = None;
         true
     } else {

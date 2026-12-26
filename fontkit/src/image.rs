@@ -126,6 +126,9 @@ pub fn load_image(path: &Path, max_side: usize) -> Result<Picture, PictureError>
     let data = std::fs::read(path)
         .map_err(|error| PictureError(format!("cannot read {}: {error}", path.display())))?;
     let picture = load_bytes(&data)?;
+    if max_side == 0 || picture.width.max(picture.height) <= max_side {
+        return Ok(picture);
+    }
     Ok(shrink(&picture, max_side))
 }
 
@@ -159,16 +162,16 @@ pub fn shrink(picture: &Picture, max_side: usize) -> Picture {
 }
 
 /// Encode a grey picture as PNG bytes.  Used for the preview in a subset.
+/// The PNG stays grey, so it needs one third of the memory of an RGB copy.
 pub fn encode_png(picture: &Picture) -> Result<Vec<u8>, PictureError> {
-    let rgb: Vec<u8> = picture
-        .gray
-        .iter()
-        .flat_map(|&value| [value, value, value])
-        .collect();
-    let buffer = image::RgbImage::from_raw(picture.width as u32, picture.height as u32, rgb)
-        .ok_or_else(|| PictureError("the preview has a bad size".into()))?;
+    let buffer = image::GrayImage::from_raw(
+        picture.width as u32,
+        picture.height as u32,
+        picture.gray.clone(),
+    )
+    .ok_or_else(|| PictureError("the preview has a bad size".into()))?;
     let mut out = Vec::new();
-    image::DynamicImage::ImageRgb8(buffer)
+    image::DynamicImage::ImageLuma8(buffer)
         .write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
         .map_err(|error| PictureError(format!("the preview cannot be written: {error}")))?;
     Ok(out)

@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use flate2::read::ZlibDecoder;
@@ -140,6 +141,7 @@ fn woff_tables(data: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, FontError> {
         return Err(FontError("bad WOFF directory".into()));
     }
     let mut tables = BTreeMap::new();
+    let mut unpacked = 0usize;
     for index in 0..count {
         let at = 44 + index * 20;
         let name = tag(data, at).ok_or_else(|| FontError("cut WOFF directory".into()))?;
@@ -155,12 +157,20 @@ fn woff_tables(data: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, FontError> {
         }
         let blob = &data[offset..offset + comp_len];
         let table = if comp_len < orig_len {
-            inflate_zlib(blob, MAX_FONT_BYTES)?
+            inflate_zlib(blob, orig_len)?
         } else {
             blob.to_vec()
         };
-        if table.len() > MAX_FONT_BYTES {
-            return Err(FontError("WOFF table is too large".into()));
+        if table.len() > orig_len {
+            return Err(FontError(
+                "a WOFF table is larger than its header says".into(),
+            ));
+        }
+        unpacked = unpacked
+            .checked_add(table.len())
+            .ok_or_else(|| FontError("WOFF tables are too large".into()))?;
+        if unpacked > MAX_FONT_BYTES {
+            return Err(FontError("WOFF tables are too large".into()));
         }
         tables.insert(name, table);
     }
@@ -244,13 +254,14 @@ fn woff2_tables(data: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, FontError> {
     if declared > MAX_FONT_BYTES {
         return Err(FontError("WOFF2 tables are too large".into()));
     }
+    // Stop at the total size the directory promised, not at the global limit.
     let mut stream = Vec::new();
     brotli::Decompressor::new(&data[pos..pos + compressed_size], 4096)
-        .take(MAX_FONT_BYTES as u64 + 1)
+        .take(declared as u64 + 1)
         .read_to_end(&mut stream)
         .map_err(|_| FontError("bad WOFF2 compression".into()))?;
-    if stream.len() > MAX_FONT_BYTES {
-        return Err(FontError("WOFF2 data is too large".into()));
+    if stream.len() > declared {
+        return Err(FontError("WOFF2 data is larger than its tables".into()));
     }
     let mut tables = BTreeMap::new();
     let mut offset = 0usize;
@@ -298,11 +309,12 @@ fn name_records(blob: &[u8]) -> BTreeMap<u16, String> {
         }
         let raw = &blob[start..end];
         let text = if platform == 3 || platform == 0 {
-            let units: Vec<u16> = raw
-                .chunks_exact(2)
-                .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
-                .collect();
-            String::from_utf16_lossy(&units)
+            char::decode_utf16(
+                raw.chunks_exact(2)
+                    .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]])),
+            )
+            .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect::<String>()
         } else if platform == 1 {
             raw.iter().map(|&byte| byte as char).collect()
         } else {
@@ -835,9 +847,14 @@ pub fn identify(font: &Font, db: &[DbEntry], limit: usize) -> Vec<Match> {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(30))
-        .build()
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT
+        .get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .timeout(Duration::from_secs(30))
+                .build()
+        })
+        .clone()
 }
 
 pub fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
@@ -905,7 +922,8 @@ pub fn build_db(families: &[&str], cache_dir: &Path) -> Vec<DbEntry> {
                 continue;
             }
         };
-        // Pull out the first normal, latin @font-face block.
+        // Pull out every normal, latin @font-face block, so each weight is
+        // its own database row instead of only the first face.
         let Some(block_start) = css.find("@font-face") else {
             continue;
         };
@@ -914,7 +932,7 @@ pub fn build_db(families: &[&str], cache_dir: &Path) -> Vec<DbEntry> {
             .skip(1)
             .filter_map(|part| part.split('}').next())
             .collect();
-        let mut picked: Option<(String, String)> = None;
+        let mut picked: Vec<(String, u16)> = Vec::new();
         for block in blocks {
             if let Some(style_at) = block.find("font-style:") {
                 let style: String = block[style_at + 11..]
@@ -961,60 +979,68 @@ pub fn build_db(families: &[&str], cache_dir: &Path) -> Vec<DbEntry> {
                         .ok()
                 })
                 .unwrap_or(400);
-            picked = Some((url, weight.to_string()));
-            break;
+            if !picked
+                .iter()
+                .any(|(old, old_weight)| *old == url && *old_weight == weight)
+                && picked.len() < 8
+            {
+                picked.push((url, weight));
+            }
         }
-        let Some((url, weight_text)) = picked else {
-            continue;
-        };
-        let suffix = url
-            .split('?')
-            .next()
-            .and_then(|path| path.rsplit('.').next())
-            .unwrap_or("ttf");
-        let suffix = safe_cache_name(suffix);
-        let stem = safe_cache_name(&format!(
-            "{family}-{weight_text}-{}",
-            &url[url.len().saturating_sub(8)..]
-        ));
-        let blob_path = cache_dir.join(format!("{stem}.{suffix}"));
-        let data = if blob_path.exists() {
-            std::fs::read(&blob_path).unwrap_or_default()
-        } else {
-            match fetch_bytes(&url) {
-                Ok(data) => {
-                    let _ = std::fs::write(&blob_path, &data);
-                    data
+        for (url, weight) in picked {
+            let suffix = url
+                .split('?')
+                .next()
+                .and_then(|path| path.rsplit('.').next())
+                .unwrap_or("ttf");
+            let suffix = safe_cache_name(suffix);
+            let tail: String = url
+                .chars()
+                .rev()
+                .take(8)
+                .collect::<Vec<char>>()
+                .into_iter()
+                .rev()
+                .collect();
+            let stem = safe_cache_name(&format!("{family}-{weight}-{tail}"));
+            let blob_path = cache_dir.join(format!("{stem}.{suffix}"));
+            let data = if blob_path.exists() {
+                std::fs::read(&blob_path).unwrap_or_default()
+            } else {
+                match fetch_bytes(&url) {
+                    Ok(data) => {
+                        let _ = std::fs::write(&blob_path, &data);
+                        data
+                    }
+                    Err(error) => {
+                        eprintln!("skip {family:<22} {error}");
+                        continue;
+                    }
                 }
+            };
+            let font = match Font::from_bytes(&data) {
+                Ok(font) => font,
                 Err(error) => {
                     eprintln!("skip {family:<22} {error}");
                     continue;
                 }
+            };
+            let features = font.features();
+            let mut metrics = BTreeMap::new();
+            for key in ["capHeight", "xHeight", "ascender", "descender"] {
+                if let Some(value) = features.get(key) {
+                    metrics.insert(key.to_string(), *value);
+                }
             }
-        };
-        let font = match Font::from_bytes(&data) {
-            Ok(font) => font,
-            Err(error) => {
-                eprintln!("skip {family:<22} {error}");
-                continue;
-            }
-        };
-        let features = font.features();
-        let mut metrics = BTreeMap::new();
-        for key in ["capHeight", "xHeight", "ascender", "descender"] {
-            if let Some(value) = features.get(key) {
-                metrics.insert(key.to_string(), *value);
-            }
+            db.push(DbEntry {
+                family: family.to_string(),
+                source: "Google Fonts".into(),
+                weight,
+                vector: shape_vector(&features),
+                metrics,
+            });
+            eprintln!("read  {family:<22} {}", blob_path.display());
         }
-        let weight = weight_text.parse::<u16>().unwrap_or(400);
-        db.push(DbEntry {
-            family: family.to_string(),
-            source: "Google Fonts".into(),
-            weight,
-            vector: shape_vector(&features),
-            metrics,
-        });
-        eprintln!("read  {family:<22} {}", blob_path.display());
     }
     db
 }
@@ -1076,6 +1102,28 @@ mod tests {
     fn a_bad_file_is_refused() {
         assert!(Font::from_bytes(b"hello there").is_err());
         assert!(Font::from_bytes(&[0, 1, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn a_woff_table_cannot_unpack_past_its_declared_size() {
+        use std::io::Write as _;
+        let raw = vec![0u8; 10_000];
+        let mut encoder =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(&raw).expect("compress");
+        let blob = encoder.finish().expect("finish");
+        let mut woff = Vec::new();
+        woff.extend_from_slice(b"wOFF");
+        woff.extend_from_slice(&[0u8; 8]);
+        woff.extend_from_slice(&1u16.to_be_bytes());
+        woff.extend_from_slice(&[0u8; 26]);
+        woff.extend_from_slice(b"cmap");
+        woff.extend_from_slice(&64u32.to_be_bytes());
+        woff.extend_from_slice(&(blob.len() as u32).to_be_bytes());
+        woff.extend_from_slice(&500u32.to_be_bytes());
+        woff.extend_from_slice(&0u32.to_be_bytes());
+        woff.extend_from_slice(&blob);
+        assert!(woff_tables(&woff).is_err());
     }
 
     #[test]
